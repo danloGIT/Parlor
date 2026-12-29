@@ -1,0 +1,25 @@
+# Runtime data & secrets
+data/
+.env
+.env.local
+.secrets.env
+logs/
+.pids/
+node_modules/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Android / Gradle build artifacts
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+*.apk
+*.aab
+*.jks
+*.keystore

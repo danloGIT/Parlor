@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#141415" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Parlor</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon-192.png" type="image/png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <!-- Auth Gate -->
+  <section id="loginView" class="login-view" hidden>
+    <form id="loginForm" class="login-card" autocomplete="off">
+      <div class="brand-lockup">
+        <span class="brand-rule" aria-hidden="true"></span>
+        <span class="brand-name">Parlor</span>
+      </div>
+      <p class="login-sub">Private local roleplay client</p>
+      <label class="field">
+        <span>Password</span>
+        <input id="loginPassword" type="password" placeholder="Enter password" required />
+      </label>
+      <p id="loginError" class="form-error" hidden></p>
+      <button type="submit" class="btn btn-primary btn-full">Sign in</button>
+    </form>
+  </section>
+
+  <!-- Main App Shell -->
+  <div id="appShell" class="app-shell" hidden>
+    <div id="mobileBackdrop" class="backdrop" hidden></div>
+
+    <!-- Left Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Characters">
+      <div class="sidebar-top">
+        <div class="brand-lockup">
+          <span class="brand-rule" aria-hidden="true"></span>
+          <span class="brand-name">Parlor</span>
+        </div>
+        <button id="btnCloseSidebar" class="icon-btn mobile-only" type="button" aria-label="Close sidebar">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="charSearch" type="text" placeholder="Search" aria-label="Search characters" />
+      </div>
+
+      <div class="sidebar-label">Characters</div>
+      <nav id="charList" class="char-list"></nav>
+
+      <div class="sidebar-footer">
+        <button id="btnAddChar" class="nav-row" type="button">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Add character</span>
+        </button>
+        <button id="btnOpenSettings" class="nav-row" type="button">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span>Settings</span>
+        </button>
+        <button id="btnLogout" class="nav-row" type="button">
+          <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+          <span>Sign out</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Chat Stage -->
+    <main class="stage">
+      <div id="stageBackdrop" class="stage-backdrop" aria-hidden="true"></div>
+
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btnOpenSidebar" class="icon-btn mobile-only" type="button" aria-label="Open characters">
+            <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
+          <img id="activeAvatar" class="topbar-avatar" alt="" hidden />
+          <div class="topbar-identity">
+            <div class="topbar-title-row">
+              <span id="activeName" class="topbar-name">Select character</span>
+              <select id="threadSelect" class="thread-select" aria-label="Chat thread" hidden></select>
+            </div>
+            <div class="topbar-meta">
+              <span id="statusDot" class="status-dot"></span>
+              <span id="statusText" class="mono">Connecting</span>
+            </div>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="btnAffinity" class="affinity-pill" type="button" title="Relationship">
+            <svg viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+            <span id="affScoreText" class="mono">20</span>
+            <span id="affStageText" class="aff-stage desktop-only">Guarded</span>
+          </button>
+          <button id="btnNewThread" class="icon-btn" type="button" title="New branch" aria-label="New branch">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button id="btnCharDrawer" class="icon-btn" type="button" title="Edit character" aria-label="Edit character">
+            <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          </button>
+        </div>
+
+        <!-- Affinity Popover -->
+        <div id="affinityPopover" class="popover" hidden>
+          <div class="popover-head">
+            <span>Relationship</span>
+            <span id="affPopVal" class="mono">20 / 100</span>
+          </div>
+          <input id="affSlider" type="range" min="0" max="100" value="20" />
+          <label class="field"><span>Stage</span><input id="affStageInput" type="text" placeholder="Guarded" /></label>
+          <label class="field"><span>Note</span><input id="affNoteInput" type="text" placeholder="Current dynamic" /></label>
+          <button id="btnSaveAffinity" class="btn btn-primary btn-sm btn-full" type="button">Save bond</button>
+        </div>
+      </header>
+
+      <div id="messageScroll" class="message-scroll">
+        <div id="messageColumn" class="message-column"></div>
+      </div>
+
+      <footer class="composer-wrap">
+        <!-- NSFW Quick Popover -->
+        <div id="nsfwPopover" class="nsfw-popover" role="dialog" aria-label="NSFW mode" hidden>
+          <div class="nsfw-pop-head">
+            <span>NSFW mode</span>
+            <label class="switch" aria-label="Toggle NSFW mode">
+              <input id="popNsfwToggle" type="checkbox" />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+          <div id="popNsfwBody" class="nsfw-body">
+            <div class="nsfw-group">
+              <span class="nsfw-label">Intensity</span>
+              <div id="popNsfwLevels" class="seg-4"></div>
+              <p id="popNsfwLevelHint" class="hint-text"></p>
+            </div>
+            <div class="nsfw-group">
+              <span class="nsfw-label">Style</span>
+              <div id="popNsfwTypes" class="chip-grid"></div>
+              <p id="popNsfwTypeHint" class="hint-text"></p>
+            </div>
+            <div id="popNsfwCustomWrap" class="field" hidden>
+              <span>Custom direction</span>
+              <textarea id="popNsfwCustom" rows="3" placeholder="Describe pacing, tone, or how {{char}} should act with {{user}}"></textarea>
+            </div>
+          </div>
+          <div class="nsfw-pop-foot">
+            <span id="popNsfwStatus" class="hint-text"></span>
+            <button id="btnCloseNsfwPop" class="btn btn-ghost btn-sm" type="button">Done</button>
+          </div>
+        </div>
+
+        <!-- Reply Idea Chips -->
+        <div id="suggestionBar" class="suggestion-bar" hidden></div>
+
+        <!-- Three MiraiMind Action Pills + NSFW Control -->
+        <div class="action-pills" role="toolbar" aria-label="Scene actions">
+          <button id="pillThought" class="pill-btn" type="button">
+            <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>Inner thought</span>
+          </button>
+          <button id="pillWorld" class="pill-btn" type="button">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>
+            <span>World</span>
+          </button>
+          <button id="pillMemories" class="pill-btn" type="button">
+            <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span>Memories</span>
+          </button>
+          <button id="pillNsfw" class="pill-btn" type="button" aria-haspopup="dialog" aria-expanded="false">
+            <svg viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+            <span id="pillNsfwLabel">NSFW · Off</span>
+          </button>
+        </div>
+
+        <div class="composer-inner">
+          <textarea id="composerInput" rows="1" placeholder="Write a reply" aria-label="Message"></textarea>
+          <button id="btnSuggest" class="composer-icon-btn" type="button" title="Reply ideas" aria-label="Reply ideas">
+            <svg viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6M10 22h4"/></svg>
+          </button>
+          <button id="btnSend" class="send-btn" type="button" aria-label="Send">
+            <svg id="sendIcon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            <svg id="stopIcon" viewBox="0 0 24 24" hidden><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          </button>
+        </div>
+        <div class="composer-meta">
+          <span id="contextMeter" class="mono">64k context</span>
+          <span id="replySpeed" class="mono"></span>
+        </div>
+      </footer>
+    </main>
+
+    <!-- Right Drawer: World Phone (Social Feed, Texting & Lorebook) -->
+    <aside id="worldDrawer" class="drawer" aria-label="World" hidden>
+      <div class="drawer-head">
+        <h2>World</h2>
+        <button class="icon-btn" data-close-drawer type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="tab-bar">
+        <button class="tab active" data-worldtab="feed" type="button">Feed</button>
+        <button class="tab" data-worldtab="texts" type="button">Texts</button>
+        <button class="tab" data-worldtab="lore" type="button">Lore</button>
+      </div>
+
+      <div id="worldTabFeed" class="drawer-body">
+        <div class="drawer-section">
+          <div class="section-head">
+            <h3 id="worldHandleLabel" class="mono">Timeline</h3>
+            <button id="btnGenFeed" class="btn btn-secondary btn-sm" type="button">Generate posts</button>
+          </div>
+          <p id="worldFeedStatus" class="hint-text"></p>
+          <div id="worldFeedList" class="feed-list"></div>
+        </div>
+      </div>
+
+      <div id="worldTabTexts" class="drawer-body" hidden>
+        <div class="drawer-section">
+          <div class="section-head">
+            <h3>Messages</h3>
+            <button id="btnGenTexts" class="btn btn-secondary btn-sm" type="button">Generate texts</button>
+          </div>
+          <p id="worldTextsStatus" class="hint-text"></p>
+          <div id="worldTextsList" class="feed-list"></div>
+        </div>
+      </div>
+
+      <div id="worldTabLore" class="drawer-body" hidden>
+        <div class="drawer-section">
+          <div class="section-head">
+            <h3>Live scene</h3>
+            <button id="btnSaveScene" class="btn btn-ghost btn-sm" type="button">Save</button>
+          </div>
+          <label class="field"><span>Location</span><input id="ssLocation" type="text" placeholder="Unknown" /></label>
+          <label class="field"><span>Time</span><input id="ssTime" type="text" placeholder="Unset" /></label>
+          <label class="field"><span>Clothing</span><input id="ssClothing" type="text" placeholder="Default outfit" /></label>
+          <label class="field"><span>Mood</span><input id="ssMood" type="text" placeholder="Neutral" /></label>
+          <label class="field"><span>Present</span><input id="ssPresent" type="text" placeholder="In room" /></label>
+        </div>
+
+        <div class="drawer-section">
+          <div class="section-head">
+            <h3>Lorebook</h3>
+            <div style="display:flex;gap:4px;">
+              <button id="btnGenLore" class="btn btn-secondary btn-sm" type="button">From chat</button>
+              <button id="btnWorldAddLore" class="btn btn-ghost btn-sm" type="button">Add</button>
+            </div>
+          </div>
+          <p id="worldStatus" class="hint-text"></p>
+          <div id="worldLoreList" class="lore-list"></div>
+          <button id="btnSaveWorldLore" class="btn btn-primary btn-sm" type="button">Save lorebook</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Drawer: Memories (CharMemory Inspector + Prompt Viewer) -->
+    <aside id="memoryDrawer" class="drawer" aria-label="Memories" hidden>
+      <div class="drawer-head">
+        <h2>Memories</h2>
+        <button class="icon-btn" data-close-drawer type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="tab-bar">
+        <button class="tab active" data-memtab="stored" type="button">Stored</button>
+        <button class="tab" data-memtab="search" type="button">Search test</button>
+        <button class="tab" data-memtab="prompt" type="button">Prompt</button>
+      </div>
+
+      <div id="memTabStored" class="drawer-body">
+        <div class="drawer-section">
+          <div class="section-head">
+            <h3 id="memCountLabel">0 memories</h3>
+            <div style="display:flex;gap:4px;">
+              <button id="btnConsolidateMem" class="btn btn-ghost btn-sm" type="button">Merge</button>
+              <button id="btnExtractMem" class="btn btn-secondary btn-sm" type="button">Extract</button>
+            </div>
+          </div>
+          <p id="memStatus" class="hint-text"></p>
+          <div class="mem-add-box">
+            <input id="newMemTopic" type="text" placeholder="Topic tag" />
+            <textarea id="newMemFact" rows="2" placeholder="Add permanent fact"></textarea>
+            <div class="row-2" style="align-items:center;">
+              <label class="check-inline"><input id="newMemPin" type="checkbox" /> Pin canon</label>
+              <button id="btnAddMem" class="btn btn-secondary btn-sm" type="button">Add memory</button>
+            </div>
+          </div>
+          <div id="memList" class="mem-list"></div>
+        </div>
+      </div>
+
+      <div id="memTabSearch" class="drawer-body" hidden>
+        <div class="drawer-section">
+          <p class="hint-text">Test embedding cosine similarity against stored memories.</p>
+          <div style="display:flex;gap:6px;">
+            <input id="memSearchQuery" type="text" placeholder="Test phrase" />
+            <button id="btnRunMemSearch" class="btn btn-primary btn-sm" type="button">Test</button>
+          </div>
+          <p id="memSearchMeta" class="hint-text mono"></p>
+          <div id="memSearchResults" class="mem-list"></div>
+        </div>
+      </div>
+
+      <div id="memTabPrompt" class="drawer-body" hidden>
+        <div class="drawer-section">
+          <div class="section-head">
+            <h3>Prompt layers</h3>
+            <button id="btnRefreshPrompt" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+          </div>
+          <div id="promptBreakdown" class="prompt-breakdown"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Drawer: Character Editor -->
+    <aside id="charDrawer" class="drawer" aria-label="Character" hidden>
+      <div class="drawer-head">
+        <h2>Character</h2>
+        <button class="icon-btn" data-close-drawer type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <div class="drawer-section">
+          <label class="field"><span>Name</span><input id="edName" type="text" /></label>
+          <label class="field"><span>Introduction</span><input id="edIntro" type="text" placeholder="Short hook shown at top of chat" /></label>
+          <label class="field"><span>Tags</span><input id="edTags" type="text" placeholder="Comma separated" /></label>
+          <label class="field"><span>Description</span><textarea id="edDesc" rows="6"></textarea></label>
+          <label class="field"><span>Personality and rules</span><textarea id="edPers" rows="5"></textarea></label>
+          <label class="field"><span>Scenario</span><textarea id="edScen" rows="3"></textarea></label>
+          <label class="field"><span>First message</span><textarea id="edFirst" rows="4"></textarea></label>
+          <label class="field"><span>Example dialogue</span><textarea id="edEx" rows="4"></textarea></label>
+        </div>
+        <div class="drawer-actions">
+          <button id="btnSaveChar" class="btn btn-primary" type="button">Save</button>
+          <a id="btnExportPng" class="btn btn-secondary" href="#" download>Export PNG</a>
+          <button id="btnDeleteChar" class="btn btn-danger-ghost" type="button">Delete</button>
+        </div>
+        <p id="edStatus" class="hint-text"></p>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Add Character Modal -->
+  <div id="addCharModal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addCharTitle">
+      <div class="modal-head">
+        <h2 id="addCharTitle">Add character</h2>
+        <button class="icon-btn" data-close-modal type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="tab-bar">
+        <button class="tab active" data-addtab="import" type="button">Import card</button>
+        <button class="tab" data-addtab="create" type="button">Create new</button>
+        <button class="tab" data-addtab="miraimind" type="button">From notes</button>
+      </div>
+      <div id="tabImport" class="modal-body">
+        <p class="hint-text">Drop a V2/V3 character PNG card or JSON file.</p>
+        <label class="dropzone" id="importDropzone">
+          <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+          <span id="importLabel">Choose PNG or JSON file</span>
+          <input id="importFile" type="file" accept=".png,.json,image/png,application/json" hidden />
+        </label>
+        <p id="importError" class="form-error" hidden></p>
+      </div>
+      <div id="tabCreate" class="modal-body" hidden>
+        <div class="row-2">
+          <label class="field"><span>Name</span><input id="crName" type="text" placeholder="Character name" /></label>
+          <label class="field"><span>Tags</span><input id="crTags" type="text" placeholder="sci-fi, mystery" /></label>
+        </div>
+        <label class="field"><span>Introduction</span><input id="crIntro" type="text" placeholder="One-line hook shown above chat" /></label>
+        <label class="field"><span>Description</span><textarea id="crDesc" rows="3" placeholder="Appearance, background, voice"></textarea></label>
+        <label class="field"><span>Personality and rules</span><textarea id="crPers" rows="2" placeholder="Traits and boundaries"></textarea></label>
+        <label class="field"><span>Opening scenario</span><textarea id="crScen" rows="2" placeholder="Where and when the story begins"></textarea></label>
+        <label class="field"><span>First message</span><textarea id="crFirst" rows="3" placeholder="*Action in asterisks* and &quot;dialogue in quotes&quot;"></textarea></label>
+        <label class="field"><span>Avatar image (optional)</span><input id="crAvatar" type="file" accept="image/*" /></label>
+        <p id="crError" class="form-error" hidden></p>
+        <button id="btnCreateBlank" class="btn btn-primary btn-full" type="button">Create character</button>
+      </div>
+      <div id="tabMiraimind" class="modal-body" hidden>
+        <div class="row-2">
+          <label class="field"><span>Name (optional)</span><input id="mmName" type="text" placeholder="Auto-detected" /></label>
+          <label class="field">
+            <span>Tone</span>
+            <select id="mmTone">
+              <option value="Balanced Roleplay">Balanced roleplay</option>
+              <option value="Slow-Burn Drama">Slow-burn drama</option>
+              <option value="Fantasy & Adventure">Fantasy and adventure</option>
+              <option value="Sci-Fi & Mystery">Sci-fi and mystery</option>
+              <option value="Slice of Life">Slice of life</option>
+              <option value="Dark & Gritty">Dark and gritty</option>
+              <option value="Mature / Uncensored">Mature / uncensored</option>
+            </select>
+          </label>
+        </div>
+        <label class="field"><span>One-line intro</span><textarea id="mmIntro" rows="2"></textarea></label>
+        <label class="field"><span>Background setting</span><textarea id="mmBg" rows="3"></textarea></label>
+        <label class="field"><span>Character</span><textarea id="mmChar" rows="3"></textarea></label>
+        <label class="field"><span>Greeting skit</span><textarea id="mmGreet" rows="4" placeholder="Paste one or more opening chat beats"></textarea></label>
+        <label class="field"><span>Avatar image (optional)</span><input id="mmAvatar" type="file" accept="image/*" /></label>
+        <p id="mmError" class="form-error" hidden></p>
+        <button id="btnCreateMM" class="btn btn-primary btn-full" type="button">Generate character</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3-Tab Settings Modal (Persona & UI | Model | Memory / CharMemory) -->
+  <div id="settingsModal" class="modal-backdrop" hidden>
+    <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-head">
+        <h2 id="settingsTitle">Settings</h2>
+        <button class="icon-btn" data-close-modal type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="tab-bar">
+        <button class="tab active" data-settab="persona" type="button">Persona and UI</button>
+        <button class="tab" data-settab="content" type="button">Content</button>
+        <button class="tab" data-settab="model" type="button">Model</button>
+        <button class="tab" data-settab="memory" type="button">Memory</button>
+      </div>
+
+      <div id="setTabPersona" class="modal-body">
+        <label class="field"><span>Your name</span><input id="setUserName" type="text" /></label>
+        <label class="field"><span>Your persona</span><textarea id="setUserDesc" rows="3" placeholder="Appearance, role, or traits characters should know"></textarea></label>
+        <label class="field"><span>Author's note (injected in chat)</span><textarea id="setAuthorsNote" rows="2" placeholder="Optional pacing or tone steer"></textarea></label>
+        <div class="row-2">
+          <label class="field"><span>Author's note depth</span><input id="setAuthorsDepth" type="number" min="0" max="8" /></label>
+          <label class="field">
+            <span>Message style</span>
+            <select id="setBubbleStyle">
+              <option value="separate">Separate narration and bubbles</option>
+              <option value="compact">Compact mixed bubble</option>
+            </select>
+          </label>
+        </div>
+        <div class="row-2">
+          <label class="check-inline"><input id="setShowBackdrop" type="checkbox" /> Ambient portrait backdrop</label>
+          <label class="check-inline"><input id="setShowThoughts" type="checkbox" /> Show model reasoning</label>
+        </div>
+      </div>
+
+      <div id="setTabContent" class="modal-body" hidden>
+        <div class="nsfw-set-row">
+          <div>
+            <div class="nsfw-set-title">NSFW mode</div>
+            <p class="hint-text">Injects intensity and style guidance into the volatile prompt tail without breaking cache.</p>
+          </div>
+          <label class="switch" aria-label="Enable NSFW mode">
+            <input id="setNsfwEnabled" type="checkbox" />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+        <label class="field">
+          <span>Intensity level</span>
+          <select id="setNsfwLevel"></select>
+        </label>
+        <p id="setNsfwLevelHint" class="hint-text"></p>
+        <label class="field">
+          <span>Dynamic style</span>
+          <select id="setNsfwType"></select>
+        </label>
+        <p id="setNsfwTypeHint" class="hint-text"></p>
+        <div id="setNsfwCustomWrap" class="field" hidden>
+          <span>Custom style instructions</span>
+          <textarea id="setNsfwCustom" rows="4" placeholder="Describe pacing, tone, or how {{char}} should act with {{user}}"></textarea>
+        </div>
+      </div>
+
+      <div id="setTabModel" class="modal-body" hidden>
+        <div class="row-2">
+          <label class="field"><span>LLM endpoint URL</span><input id="setLlmBase" type="text" placeholder="http://127.0.0.1:9931" /></label>
+          <label class="field"><span>Model override (optional)</span><input id="setLlmModel" type="text" placeholder="Auto-detected" /></label>
+        </div>
+        <div class="row-2">
+          <label class="field"><span>Context limit</span><input id="setCtx" type="number" min="4096" max="65536" step="1024" /></label>
+          <label class="field"><span>Max reply tokens</span><input id="setMaxTok" type="number" min="128" max="4096" step="64" /></label>
+        </div>
+        <div class="row-4">
+          <label class="field"><span>Temp</span><input id="setTemp" type="number" min="0" max="2" step="0.05" /></label>
+          <label class="field"><span>Top-p</span><input id="setTopP" type="number" min="0.05" max="1" step="0.05" /></label>
+          <label class="field"><span>Top-k</span><input id="setTopK" type="number" min="0" max="200" step="1" /></label>
+          <label class="field"><span>Min-p</span><input id="setMinP" type="number" min="0" max="1" step="0.01" /></label>
+        </div>
+        <label class="field"><span>Repetition penalty</span><input id="setRepPen" type="number" min="0.9" max="1.5" step="0.01" /></label>
+        <label class="field"><span>Global system prompt (optional)</span><textarea id="setGlobalSys" rows="4" placeholder="Appended to every character"></textarea></label>
+      </div>
+
+      <div id="setTabMemory" class="modal-body" hidden>
+        <div class="diag-bar" id="memDiagnostics">Checking endpoints…</div>
+        <div class="row-2">
+          <label class="field"><span>Embeddings endpoint URL</span><input id="setEmbedBase" type="text" placeholder="http://127.0.0.1:9932" /></label>
+          <label class="field"><span>Embedding model (optional)</span><input id="setEmbedModel" type="text" placeholder="Auto-detected" /></label>
+        </div>
+        <label class="check-inline"><input id="setMemEnabled" type="checkbox" /> Enable automatic memory extraction and recall</label>
+        <div class="row-3">
+          <label class="field"><span>Extract every N msgs</span><input id="setMemInt" type="number" min="4" max="50" /></label>
+          <label class="field"><span>Recall top-K</span><input id="setRecallK" type="number" min="1" max="12" /></label>
+          <label class="field"><span>Min similarity</span><input id="setRecallThresh" type="number" min="0" max="0.85" step="0.02" /></label>
+        </div>
+        <label class="field">
+          <span>Extraction prompt override <span class="muted">(blank uses default)</span></span>
+          <textarea id="setExtractPrompt" rows="7"></textarea>
+        </label>
+      </div>
+
+      <div class="modal-footer">
+        <span id="setStatus" class="hint-text"></span>
+        <button id="btnSaveSettings" class="btn btn-primary" type="button">Save settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Message Modal -->
+  <div id="editMsgModal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editMsgTitle">
+      <div class="modal-head">
+        <h2 id="editMsgTitle">Edit message</h2>
+        <button class="icon-btn" data-close-modal type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <textarea id="editMsgText" rows="10"></textarea>
+        <button id="btnSaveMsgEdit" class="btn btn-primary btn-full" type="button">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
