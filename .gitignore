@@ -1,10 +1,10 @@
 # Runtime data & secrets
-data/
+/data/
 .env
 .env.local
 .secrets.env
-logs/
-.pids/
+/logs/
+/.pids/
 node_modules/
 
 # OS / Editor
