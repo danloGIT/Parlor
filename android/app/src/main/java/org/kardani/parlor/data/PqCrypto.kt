@@ -1,4 +1,4 @@
-package com.kardani.parlor.data
+package org.kardani.parlor.data
 
 import android.util.Base64
 import kotlinx.serialization.Serializable

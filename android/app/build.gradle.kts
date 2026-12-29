@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.kardani.parlor"
+    namespace = "org.kardani.parlor"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.kardani.parlor"
+        applicationId = "org.kardani.parlor"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

@@ -1,4 +1,4 @@
-package com.kardani.parlor.ui
+package org.kardani.parlor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,8 +18,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kardani.parlor.data.SceneState
-import com.kardani.parlor.ui.theme.ParlorColors
+import org.kardani.parlor.data.SceneState
+import org.kardani.parlor.ui.theme.ParlorColors
+import org.kardani.parlor.ui.ultra.SquircleShape
+import org.kardani.parlor.ui.ultra.UltraHaptic
+import org.kardani.parlor.ui.ultra.rememberUltraHaptics
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -29,6 +32,7 @@ fun WorldSheet(
     onDismiss: () -> Unit,
 ) {
     var tab by remember { mutableIntStateOf(0) }
+    val haptic = rememberUltraHaptics()
     val tabs = listOf("Feed", "Texts", "Lore")
 
     ModalBottomSheet(
@@ -51,7 +55,7 @@ fun WorldSheet(
                 tabs.forEachIndexed { idx, label ->
                     Tab(
                         selected = tab == idx,
-                        onClick = { tab = idx },
+                        onClick = { haptic(UltraHaptic.Tick); tab = idx },
                         text = { Text(label, fontSize = 13.sp) },
                     )
                 }
@@ -68,6 +72,7 @@ fun WorldSheet(
 
 @Composable
 private fun FeedTab(vm: ParlorViewModel, state: ParlorUiState) {
+    val haptic = rememberUltraHaptics()
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -81,7 +86,7 @@ private fun FeedTab(vm: ParlorViewModel, state: ParlorUiState) {
                 color = ParlorColors.TextSecondary,
             )
             Button(
-                onClick = { vm.generateWorldFeed() },
+                onClick = { haptic(UltraHaptic.Tap); vm.generateWorldFeed() },
                 enabled = !state.busyWorld,
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -115,14 +120,14 @@ private fun FeedTab(vm: ParlorViewModel, state: ParlorUiState) {
                                     fontFamily = FontFamily.Monospace,
                                 )
                             }
-                            IconButton(onClick = { vm.deletePost(post.id) }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { haptic(UltraHaptic.Reject); vm.deletePost(post.id) }, modifier = Modifier.size(28.dp)) {
                                 Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = ParlorColors.TextMuted, modifier = Modifier.size(16.dp))
                             }
                         }
                         Text(post.body, fontSize = 13.sp, color = ParlorColors.TextPrimary)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(
-                                onClick = { vm.toggleLikePost(post.id) },
+                                onClick = { haptic(if (!post.liked) UltraHaptic.ToggleOn else UltraHaptic.ToggleOff); vm.toggleLikePost(post.id) },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             ) {
                                 Icon(

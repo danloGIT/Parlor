@@ -1,4 +1,4 @@
-package com.kardani.parlor.ui
+package org.kardani.parlor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,16 +21,33 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.kardani.parlor.data.ChatMessage
-import com.kardani.parlor.ui.theme.ParlorColors
 import kotlinx.coroutines.launch
+import org.kardani.parlor.data.ChatMessage
+import org.kardani.parlor.ui.glass.Backdrop
+import org.kardani.parlor.ui.glass.EdgeSpecular
+import org.kardani.parlor.ui.glass.LocalBackdrop
+import org.kardani.parlor.ui.glass.layerBackdrop
+import org.kardani.parlor.ui.glass.rememberLayerBackdrop
+import org.kardani.parlor.ui.glass.ultraFrostedBar
+import org.kardani.parlor.ui.glass.ultraLiquidGlass
+import org.kardani.parlor.ui.theme.ParlorColors
+import org.kardani.parlor.ui.ultra.SquircleShape
+import org.kardani.parlor.ui.ultra.UltraHaptic
+import org.kardani.parlor.ui.ultra.UltraToastController
+import org.kardani.parlor.ui.ultra.UltraToastHost
+import org.kardani.parlor.ui.ultra.rememberUltraHaptics
+import org.kardani.parlor.ui.ultra.ultraEntrance
+import org.kardani.parlor.ui.ultra.ultraPressBounce
 
 private data class Beat(val isNarration: Boolean, val text: String)
 
@@ -68,10 +86,20 @@ private fun splitIntoBeats(raw: String): List<Beat> {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
+fun ChatScreen(
+    vm: ParlorViewModel,
+    state: ParlorUiState,
+    toastController: UltraToastController,
+) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val haptic = rememberUltraHaptics()
+    val stageBg = ParlorColors.bg(state.oledBlack)
+    val backdrop = rememberLayerBackdrop {
+        drawRect(stageBg)
+        drawContent()
+    }
 
     var composer by remember { mutableStateOf("") }
     var charSearch by remember { mutableStateOf("") }
@@ -111,13 +139,13 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
-                drawerContainerColor = ParlorColors.BgDeep,
+                drawerContainerColor = ParlorColors.bgDeep(state.oledBlack),
                 drawerContentColor = ParlorColors.TextPrimary,
                 modifier = Modifier.width(290.dp),
             ) {
                 Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(4.dp)) {
-                        Box(Modifier.width(4.dp).height(18.dp).background(ParlorColors.Accent, RoundedCornerShape(2.dp)))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(4.dp)) {
+                        ParlorMark(sizeDp = 26)
                         Text("Parlor", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedTextField(
@@ -186,285 +214,346 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
             }
         },
     ) {
-        Scaffold(
-            containerColor = ParlorColors.Bg,
-            topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = ParlorColors.Bg, titleContentColor = ParlorColors.TextPrimary),
-                    navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Outlined.Menu, contentDescription = "Characters")
-                        }
-                    },
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            state.activeChar?.let { AvatarBox(vm, it.avatarUrl, it.name, 30) }
-                            Column {
-                                Text(state.activeChar?.name ?: "Select character", fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        if (state.status?.llmOnline == true) {
-                                            "${(state.status.model ?: "Model").substringAfterLast('/').removeSuffix(".gguf").take(14)} · ${state.settings.contextLimit / 1024}k"
-                                        } else "Connecting",
-                                        fontSize = 11.sp,
-                                        color = if (state.status?.llmOnline == true) ParlorColors.TextMuted else ParlorColors.Err,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                    if (state.pqActive) {
-                                        Text("PQ", fontSize = 10.sp, color = ParlorColors.Ok, fontFamily = FontFamily.Monospace)
-                                    }
-                                }
+        CompositionLocalProvider(LocalBackdrop provides backdrop) {
+            Box(Modifier.fillMaxSize().background(stageBg)) {
+                // Backdrop layer captured by UltraGlass (faded character art + scrolling chat)
+                Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+                    state.activeChar?.avatarUrl?.let { path ->
+                        if (state.settings.showBackdrop) {
+                            Box(Modifier.fillMaxWidth().height(340.dp)) {
+                                AsyncImage(
+                                    model = vm.avatarUrl(path),
+                                    imageLoader = vm.imageLoader,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().alpha(0.14f),
+                                )
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(Color.Transparent, stageBg),
+                                            ),
+                                        ),
+                                )
                             }
                         }
-                    },
-                    actions = {
-                        IconButton(onClick = { showSearchSheet = true }) {
-                            Icon(Icons.Outlined.Search, contentDescription = "Search")
-                        }
-                        Surface(
-                            color = ParlorColors.Surface,
-                            shape = RoundedCornerShape(999.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, ParlorColors.Hairline),
-                            modifier = Modifier.clickable { showAffinityDialog = true },
-                        ) {
-                            Row(Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, tint = ParlorColors.Accent, modifier = Modifier.size(13.dp))
-                                Text("${state.memory.affinity.score}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = ParlorColors.TextPrimary)
-                            }
-                        }
-                        IconButton(onClick = { showThreadsSheet = true }) {
-                            Icon(Icons.Outlined.AccountTree, contentDescription = "Chats and branches")
-                        }
-                    },
-                )
-            },
-        ) { pad ->
-            Column(Modifier.fillMaxSize().padding(pad).imePadding()) {
-                state.bannerMessage?.let { msg ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(ParlorColors.Surface)
-                            .border(1.dp, ParlorColors.Hairline)
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    }
+
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = 104.dp,
+                            bottom = 188.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Text(msg, fontSize = 12.sp, color = ParlorColors.Accent, modifier = Modifier.weight(1f))
-                        Text("Dismiss", fontSize = 12.sp, color = ParlorColors.TextMuted, modifier = Modifier.clickable { vm.clearBanner() })
-                    }
-                }
-
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    val intro = state.activeChar?.let { it.intro.ifBlank { it.scenario.ifBlank { it.creatorNotes } } }.orEmpty()
-                    item(key = "intro") {
-                        if (intro.isNotBlank()) {
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .background(ParlorColors.Surface, RoundedCornerShape(12.dp))
-                                    .border(1.dp, ParlorColors.Hairline, RoundedCornerShape(12.dp))
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text("Introduction", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ParlorColors.TextSecondary)
-                                Text(resolve(intro, state), fontSize = 13.sp, color = ParlorColors.TextPrimary)
+                        val intro = state.activeChar?.let { it.intro.ifBlank { it.scenario.ifBlank { it.creatorNotes } } }.orEmpty()
+                        item(key = "intro") {
+                            if (intro.isNotBlank()) {
+                                val introShape = remember { SquircleShape(14.dp) }
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .ultraEntrance(index = 0, distance = 10.dp)
+                                        .background(ParlorColors.surface(state.oledBlack).copy(alpha = 0.88f), introShape)
+                                        .border(1.dp, ParlorColors.Hairline, introShape)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text("Introduction", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ParlorColors.TextSecondary)
+                                    Text(resolve(intro, state), fontSize = 13.sp, color = ParlorColors.TextPrimary)
+                                }
                             }
                         }
-                    }
 
-                    val recap = state.chat?.recap
-                    if (recap != null && recap.summary.isNotBlank()) {
-                        item(key = "recap") {
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .background(ParlorColors.Surface, RoundedCornerShape(10.dp))
-                                    .border(1.dp, ParlorColors.ThoughtBorder, RoundedCornerShape(10.dp))
-                                    .clickable { recapExpanded = !recapExpanded }
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Story recap", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ParlorColors.Accent)
-                                    Text(if (recapExpanded) "Hide" else "Show", fontSize = 11.sp, color = ParlorColors.TextMuted)
-                                }
-                                if (recapExpanded) {
-                                    Text(recap.summary, fontSize = 12.sp, color = ParlorColors.TextSecondary)
-                                    recap.beats.forEach { b ->
-                                        Text("• $b", fontSize = 12.sp, color = ParlorColors.TextSecondary)
+                        val recap = state.chat?.recap
+                        if (recap != null && recap.summary.isNotBlank()) {
+                            item(key = "recap") {
+                                val recapShape = remember { SquircleShape(12.dp) }
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .background(ParlorColors.surface(state.oledBlack), recapShape)
+                                        .border(1.dp, ParlorColors.ThoughtBorder, recapShape)
+                                        .ultraPressBounce(pressedScale = 0.99f, haptic = UltraHaptic.Tick, shape = recapShape) { recapExpanded = !recapExpanded }
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Story recap", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ParlorColors.Accent)
+                                        Text(if (recapExpanded) "Hide" else "Show", fontSize = 11.sp, color = ParlorColors.TextMuted)
+                                    }
+                                    if (recapExpanded) {
+                                        Text(recap.summary, fontSize = 12.sp, color = ParlorColors.TextSecondary)
+                                        recap.beats.forEach { b ->
+                                            Text("• $b", fontSize = 12.sp, color = ParlorColors.TextSecondary)
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    itemsIndexed(messages, key = { _, m -> m.id }) { idx, msg ->
-                        val isLast = idx == messages.lastIndex
-                        if (msg.role == "assistant") {
-                            AssistantTurn(
-                                vm = vm,
-                                state = state,
-                                msg = msg,
-                                isLast = isLast,
-                                onEdit = { editingMsg = msg },
-                            )
-                        } else {
-                            UserTurn(
-                                state = state,
-                                msg = msg,
-                                onStar = { vm.toggleStar(msg.id, !msg.starred) },
-                                onFork = { vm.forkMessage(msg.id) },
-                                onEdit = { editingMsg = msg },
-                                onDelete = { vm.deleteMessage(msg.id) },
-                            )
+                        itemsIndexed(messages, key = { _, m -> m.id }) { idx, msg ->
+                            val isLast = idx == messages.lastIndex
+                            if (msg.role == "assistant") {
+                                AssistantTurn(
+                                    vm = vm,
+                                    state = state,
+                                    msg = msg,
+                                    isLast = isLast,
+                                    onEdit = { editingMsg = msg },
+                                )
+                            } else {
+                                UserTurn(
+                                    state = state,
+                                    msg = msg,
+                                    onStar = { haptic(if (!msg.starred) UltraHaptic.ToggleOn else UltraHaptic.ToggleOff); vm.toggleStar(msg.id, !msg.starred) },
+                                    onFork = { haptic(UltraHaptic.Confirm); vm.forkMessage(msg.id) },
+                                    onEdit = { haptic(UltraHaptic.Tap); editingMsg = msg },
+                                    onDelete = { haptic(UltraHaptic.Reject); vm.deleteMessage(msg.id) },
+                                )
+                            }
                         }
                     }
                 }
 
-                // Reply Suggestions
-                if (state.suggestions.isNotEmpty()) {
+                // Floating progressive UltraGlass Top Bar
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .ultraFrostedBar(backdrop = backdrop, blurRadius = 16.dp, edge = EdgeSpecular.Bottom)
+                        .statusBarsPadding()
+                        .height(58.dp)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        IconButton(onClick = { haptic(UltraHaptic.Tap); scope.launch { drawerState.open() } }) {
+                            Icon(Icons.Outlined.Menu, contentDescription = "Characters", tint = ParlorColors.TextPrimary)
+                        }
+                        state.activeChar?.let { AvatarBox(vm, it.avatarUrl, it.name, 30) }
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(state.activeChar?.name ?: "Select character", fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, color = ParlorColors.TextPrimary)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    if (state.status?.llmOnline == true) {
+                                        "${(state.status.model ?: "Model").substringAfterLast('/').removeSuffix(".gguf").take(14)} · ${state.settings.contextLimit / 1024}k"
+                                    } else "Connecting",
+                                    fontSize = 11.sp,
+                                    color = if (state.status?.llmOnline == true) ParlorColors.TextMuted else ParlorColors.Err,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                                if (state.pqActive) {
+                                    Text("PQ", fontSize = 10.sp, color = ParlorColors.Ok, fontFamily = FontFamily.Monospace)
+                                }
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { haptic(UltraHaptic.Tap); showSearchSheet = true }) {
+                            Icon(Icons.Outlined.Search, contentDescription = "Search", tint = ParlorColors.TextPrimary)
+                        }
+                        Row(
+                            Modifier
+                                .ultraPressBounce(pressedScale = 0.94f, haptic = UltraHaptic.Tick, shape = CircleShape) { showAffinityDialog = true }
+                                .ultraLiquidGlass(
+                                    backdrop = backdrop,
+                                    shape = CircleShape,
+                                    blurRadius = 10.dp,
+                                    refractionHeight = 10.dp,
+                                    refractionAmount = 14.dp,
+                                    fallbackColor = ParlorColors.Surface.copy(alpha = 0.88f),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, tint = ParlorColors.Accent, modifier = Modifier.size(13.dp))
+                            Text("${state.memory.affinity.score}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = ParlorColors.TextPrimary)
+                        }
+                        IconButton(onClick = { haptic(UltraHaptic.Tap); showThreadsSheet = true }) {
+                            Icon(Icons.Outlined.AccountTree, contentDescription = "Chats and branches", tint = ParlorColors.TextPrimary)
+                        }
+                    }
+                }
+
+                // Floating progressive UltraGlass Bottom Chrome + Liquid Glass Pills & Composer
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .ultraFrostedBar(backdrop = backdrop, blurRadius = 16.dp, edge = EdgeSpecular.Top)
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(top = 10.dp),
+                ) {
+                    // Reply Suggestions
+                    if (state.suggestions.isNotEmpty()) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            state.suggestions.forEach { sug ->
+                                val sShape = remember { SquircleShape(12.dp) }
+                                Column(
+                                    Modifier
+                                        .widthIn(max = 260.dp)
+                                        .ultraPressBounce(pressedScale = 0.96f, haptic = UltraHaptic.Tick, shape = sShape) { composer = sug.text; vm.clearSuggestions() }
+                                        .ultraLiquidGlass(backdrop = backdrop, shape = sShape, blurRadius = 10.dp, fallbackColor = ParlorColors.Surface.copy(alpha = 0.9f))
+                                        .padding(10.dp),
+                                ) {
+                                    Text(sug.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ParlorColors.Accent)
+                                    Text(sug.text, fontSize = 12.sp, color = ParlorColors.TextSecondary, maxLines = 3)
+                                }
+                            }
+                        }
+                    }
+
+                    // One-Turn Scene Director
+                    if (directorOpen) {
+                        val dirShape = remember { SquircleShape(14.dp) }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .ultraLiquidGlass(backdrop = backdrop, shape = dirShape, blurRadius = 12.dp, fallbackColor = ParlorColors.Surface.copy(alpha = 0.92f))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    "Twist" to "Introduce an unexpected twist or interruption right now.",
+                                    "Time skip" to "Time skip slightly forward to the next quiet beat or setting.",
+                                    "Tension" to "Raise emotional tension and unspoken stakes in this reply.",
+                                    "Quiet beat" to "Slow down the pace and focus on sensory detail.",
+                                ).forEach { (lbl, dir) ->
+                                    FilterChipPill(lbl, directorNote == dir) { haptic(UltraHaptic.Tick); directorNote = dir }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = directorNote,
+                                onValueChange = { directorNote = it },
+                                placeholder = { Text("One-turn direction", fontSize = 12.sp) },
+                                singleLine = true,
+                                trailingIcon = {
+                                    if (directorNote.isNotEmpty()) {
+                                        IconButton(onClick = { haptic(UltraHaptic.Tap); directorNote = ""; directorOpen = false }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Outlined.Close, contentDescription = "Clear", modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+
+                    // 5 UltraGlass Action Pills
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        state.suggestions.forEach { sug ->
-                            Column(
-                                Modifier
-                                    .widthIn(max = 260.dp)
-                                    .background(ParlorColors.Surface, RoundedCornerShape(10.dp))
-                                    .border(1.dp, ParlorColors.Hairline, RoundedCornerShape(10.dp))
-                                    .clickable { composer = sug.text; vm.clearSuggestions() }
-                                    .padding(10.dp),
-                            ) {
-                                Text(sug.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ParlorColors.Accent)
-                                Text(sug.text, fontSize = 12.sp, color = ParlorColors.TextSecondary, maxLines = 3)
-                            }
+                        ActionPill(backdrop, Icons.Outlined.ChatBubbleOutline, if (state.busyThought) "Thinking..." else "Inner thought", false) {
+                            if (!state.busyThought) vm.generateInnerThought()
                         }
+                        ActionPill(backdrop, Icons.Outlined.Public, "World", showWorld) { showWorld = true }
+                        ActionPill(backdrop, Icons.AutoMirrored.Outlined.MenuBook, "Memories", showMemory) { showMemory = true }
+                        ActionPill(backdrop, Icons.Outlined.Explore, "Direct", directorOpen || directorNote.isNotBlank()) { directorOpen = !directorOpen }
+                        val nsfwLabel = if (!state.settings.nsfwEnabled) "NSFW · Off" else "NSFW · ${state.settings.nsfwLevel.replaceFirstChar { it.uppercase() }}"
+                        ActionPill(backdrop, Icons.Outlined.LocalFireDepartment, nsfwLabel, state.settings.nsfwEnabled) { showNsfw = true }
                     }
-                }
 
-                // One-Turn Scene Director
-                if (directorOpen) {
-                    Column(
+                    // UltraGlass Composer Pill
+                    val compShape = remember { SquircleShape(18.dp) }
+                    Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(ParlorColors.Surface)
-                            .border(1.dp, ParlorColors.Hairline)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(horizontal = 12.dp)
+                            .ultraLiquidGlass(
+                                backdrop = backdrop,
+                                shape = compShape,
+                                blurRadius = 12.dp,
+                                refractionHeight = 16.dp,
+                                refractionAmount = 24.dp,
+                                tintColor = ParlorColors.Raised.copy(alpha = 0.35f),
+                                fallbackColor = ParlorColors.Raised.copy(alpha = 0.94f),
+                            )
+                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(
-                                "Twist" to "Introduce an unexpected twist or interruption right now.",
-                                "Time skip" to "Time skip slightly forward to the next quiet beat or setting.",
-                                "Tension" to "Raise emotional tension and unspoken stakes in this reply.",
-                                "Quiet beat" to "Slow down the pace and focus on sensory detail.",
-                            ).forEach { (lbl, dir) ->
-                                FilterChipPill(lbl, directorNote == dir) { directorNote = dir }
-                            }
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = composer,
+                            onValueChange = { composer = it },
+                            textStyle = androidx.compose.ui.text.TextStyle(color = ParlorColors.TextPrimary, fontSize = 14.sp),
+                            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                            maxLines = 5,
+                            decorationBox = { inner ->
+                                if (composer.isEmpty()) Text("Write a reply", color = ParlorColors.TextMuted, fontSize = 14.sp)
+                                inner()
+                            },
+                        )
+                        IconButton(onClick = { haptic(UltraHaptic.Tap); if (!state.busySuggest) vm.suggestReplies() }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Outlined.Lightbulb, contentDescription = "Reply ideas", tint = ParlorColors.TextSecondary, modifier = Modifier.size(18.dp))
                         }
-                        OutlinedTextField(
-                            value = directorNote,
-                            onValueChange = { directorNote = it },
-                            placeholder = { Text("One-turn direction", fontSize = 12.sp) },
-                            singleLine = true,
-                            trailingIcon = {
-                                if (directorNote.isNotEmpty()) {
-                                    IconButton(onClick = { directorNote = ""; directorOpen = false }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "Clear", modifier = Modifier.size(14.dp))
+                        val btnShape = remember { SquircleShape(10.dp) }
+                        Box(
+                            Modifier
+                                .size(36.dp)
+                                .ultraPressBounce(
+                                    pressedScale = 0.92f,
+                                    haptic = if (state.streaming) UltraHaptic.Tick else UltraHaptic.Confirm,
+                                    shape = btnShape,
+                                ) {
+                                    if (state.streaming) vm.stopStream()
+                                    else if (composer.isNotBlank()) {
+                                        val t = composer
+                                        val d = directorNote
+                                        composer = ""
+                                        directorNote = ""
+                                        directorOpen = false
+                                        vm.sendTurn("send", t, d)
                                     }
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                                .background(ParlorColors.TextPrimary, btnShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (state.streaming) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.ArrowForward,
+                                contentDescription = if (state.streaming) "Stop" else "Send",
+                                tint = ParlorColors.Bg,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
-                }
-
-                // 5 Action Pills
-                HorizontalDivider(color = ParlorColors.Hairline)
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ActionPill(Icons.Outlined.ChatBubbleOutline, if (state.busyThought) "Thinking..." else "Inner thought", false) {
-                        if (!state.busyThought) vm.generateInnerThought()
-                    }
-                    ActionPill(Icons.Outlined.Public, "World", showWorld) { showWorld = true }
-                    ActionPill(Icons.AutoMirrored.Outlined.MenuBook, "Memories", showMemory) { showMemory = true }
-                    ActionPill(Icons.Outlined.Explore, "Direct", directorOpen || directorNote.isNotBlank()) { directorOpen = !directorOpen }
-                    val nsfwLabel = if (!state.settings.nsfwEnabled) "NSFW · Off" else "NSFW · ${state.settings.nsfwLevel.replaceFirstChar { it.uppercase() }}"
-                    ActionPill(Icons.Outlined.LocalFireDepartment, nsfwLabel, state.settings.nsfwEnabled) { showNsfw = true }
-                }
-
-                // Composer
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .background(ParlorColors.Raised, RoundedCornerShape(14.dp))
-                        .border(1.dp, ParlorColors.Hairline, RoundedCornerShape(14.dp))
-                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = composer,
-                        onValueChange = { composer = it },
-                        textStyle = androidx.compose.ui.text.TextStyle(color = ParlorColors.TextPrimary, fontSize = 14.sp),
-                        modifier = Modifier.weight(1f).padding(vertical = 8.dp),
-                        maxLines = 5,
-                        decorationBox = { inner ->
-                            if (composer.isEmpty()) Text("Write a reply", color = ParlorColors.TextMuted, fontSize = 14.sp)
-                            inner()
-                        },
-                    )
-                    IconButton(onClick = { if (!state.busySuggest) vm.suggestReplies() }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Outlined.Lightbulb, contentDescription = "Reply ideas", tint = ParlorColors.TextMuted, modifier = Modifier.size(18.dp))
-                    }
-                    Box(
-                        Modifier
-                            .size(36.dp)
-                            .background(ParlorColors.TextPrimary, RoundedCornerShape(8.dp))
-                            .clickable {
-                                if (state.streaming) vm.stopStream()
-                                else if (composer.isNotBlank()) {
-                                    val t = composer
-                                    val d = directorNote
-                                    composer = ""
-                                    directorNote = ""
-                                    directorOpen = false
-                                    vm.sendTurn("send", t, d)
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Icon(
-                            if (state.streaming) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.ArrowForward,
-                            contentDescription = if (state.streaming) "Stop" else "Send",
-                            tint = ParlorColors.Bg,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Text(state.contextLabel, fontSize = 11.sp, color = ParlorColors.TextMuted, fontFamily = FontFamily.Monospace)
+                        Text(state.lastSpeed, fontSize = 11.sp, color = ParlorColors.TextMuted, fontFamily = FontFamily.Monospace)
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(state.contextLabel, fontSize = 11.sp, color = ParlorColors.TextMuted, fontFamily = FontFamily.Monospace)
-                    Text(state.lastSpeed, fontSize = 11.sp, color = ParlorColors.TextMuted, fontFamily = FontFamily.Monospace)
-                }
+
+                // Floating UltraGlass Toast Pill (with swipe-up dismiss + haptics)
+                UltraToastHost(
+                    controller = toastController,
+                    backdrop = backdrop,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
             }
         }
     }
@@ -587,10 +676,11 @@ private fun AssistantTurn(
                                 }
                             }
                         } else {
+                            val bubShape = remember { SquircleShape(topStart = 6.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 16.dp) }
                             Box(
                                 Modifier
-                                    .background(ParlorColors.Surface, RoundedCornerShape(topStart = 6.dp, topEnd = 14.dp, bottomEnd = 14.dp, bottomStart = 14.dp))
-                                    .border(1.dp, ParlorColors.Hairline, RoundedCornerShape(topStart = 6.dp, topEnd = 14.dp, bottomEnd = 14.dp, bottomStart = 14.dp))
+                                    .background(ParlorColors.surface(state.oledBlack), bubShape)
+                                    .border(1.dp, ParlorColors.Hairline, bubShape)
                                     .padding(horizontal = 12.dp, vertical = 9.dp),
                             ) {
                                 Text(b.text, fontSize = 14.sp, lineHeight = 21.sp, color = ParlorColors.TextPrimary)
@@ -601,11 +691,13 @@ private fun AssistantTurn(
             }
 
             msg.innerThought?.takeIf { it.thought.isNotBlank() }?.let { th ->
+                val thShape = remember { SquircleShape(12.dp) }
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .background(ParlorColors.ThoughtBg, RoundedCornerShape(10.dp))
-                        .border(1.dp, ParlorColors.ThoughtBorder, RoundedCornerShape(10.dp))
+                        .ultraEntrance(index = 0, distance = 6.dp)
+                        .background(ParlorColors.ThoughtBg, thShape)
+                        .border(1.dp, ParlorColors.ThoughtBorder, thShape)
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -664,12 +756,13 @@ private fun UserTurn(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().ultraEntrance(index = 0, distance = 8.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val userShape = remember { SquircleShape(topStart = 16.dp, topEnd = 6.dp, bottomEnd = 16.dp, bottomStart = 16.dp) }
         Box(
             Modifier
                 .widthIn(max = 300.dp)
-                .background(ParlorColors.Raised, RoundedCornerShape(topStart = 14.dp, topEnd = 6.dp, bottomEnd = 14.dp, bottomStart = 14.dp))
-                .border(1.dp, ParlorColors.Hairline, RoundedCornerShape(topStart = 14.dp, topEnd = 6.dp, bottomEnd = 14.dp, bottomStart = 14.dp))
+                .background(ParlorColors.Raised, userShape)
+                .border(1.dp, ParlorColors.Hairline, userShape)
                 .padding(horizontal = 12.dp, vertical = 9.dp),
         ) {
             Text(resolve(msg.content, state), fontSize = 14.sp, lineHeight = 21.sp, color = ParlorColors.TextPrimary)
@@ -702,7 +795,7 @@ private fun FilterChipPill(label: String, active: Boolean, onClick: () -> Unit) 
 @Composable
 private fun ThreadsSheet(vm: ParlorViewModel, state: ParlorUiState, onDismiss: () -> Unit) {
     var newTitle by remember { mutableStateOf("") }
-    var renameTarget by remember { mutableStateOf<com.kardani.parlor.data.ThreadSummary?>(null) }
+    var renameTarget by remember { mutableStateOf<org.kardani.parlor.data.ThreadSummary?>(null) }
     val threads = state.chat?.threads.orEmpty()
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = ParlorColors.BgDeep, contentColor = ParlorColors.TextPrimary) {
@@ -772,7 +865,7 @@ private fun SearchSheet(
     vm: ParlorViewModel,
     state: ParlorUiState,
     onDismiss: () -> Unit,
-    onSelect: (com.kardani.parlor.data.SearchHit) -> Unit,
+    onSelect: (org.kardani.parlor.data.SearchHit) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var scope by remember { mutableStateOf("all") }
@@ -827,16 +920,20 @@ private fun SearchSheet(
 
 @Composable
 private fun SmallAction(label: String, onClick: () -> Unit) {
+    val haptic = rememberUltraHaptics()
     Text(
         label,
         fontSize = 12.sp,
         color = ParlorColors.TextMuted,
-        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 2.dp),
+        modifier = Modifier
+            .clickable { haptic(UltraHaptic.Tick); onClick() }
+            .padding(horizontal = 4.dp, vertical = 2.dp),
     )
 }
 
 @Composable
 private fun ActionPill(
+    backdrop: Backdrop,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     active: Boolean,
@@ -845,9 +942,19 @@ private fun ActionPill(
     Row(
         Modifier
             .height(32.dp)
-            .background(ParlorColors.Surface, RoundedCornerShape(999.dp))
-            .border(1.dp, if (active) ParlorColors.AccentRule else ParlorColors.Hairline, RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
+            .ultraPressBounce(pressedScale = 0.94f, haptic = UltraHaptic.Tap, shape = CircleShape, onClick = onClick)
+            .ultraLiquidGlass(
+                backdrop = backdrop,
+                shape = CircleShape,
+                blurRadius = 10.dp,
+                refractionHeight = 14.dp,
+                refractionAmount = 20.dp,
+                tintColor = if (active) ParlorColors.Accent.copy(alpha = 0.16f) else null,
+                fallbackColor = ParlorColors.Surface.copy(alpha = 0.90f),
+            )
+            .then(
+                if (active) Modifier.border(1.dp, ParlorColors.AccentRule, CircleShape) else Modifier,
+            )
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),

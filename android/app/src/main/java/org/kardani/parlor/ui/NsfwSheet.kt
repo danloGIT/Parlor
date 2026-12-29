@@ -1,4 +1,4 @@
-package com.kardani.parlor.ui
+package org.kardani.parlor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,9 +13,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kardani.parlor.data.DEFAULT_NSFW_LEVELS
-import com.kardani.parlor.data.DEFAULT_NSFW_TYPES
-import com.kardani.parlor.ui.theme.ParlorColors
+import org.kardani.parlor.data.DEFAULT_NSFW_LEVELS
+import org.kardani.parlor.data.DEFAULT_NSFW_TYPES
+import org.kardani.parlor.ui.theme.ParlorColors
+import org.kardani.parlor.ui.ultra.SquircleShape
+import org.kardani.parlor.ui.ultra.UltraHaptic
+import org.kardani.parlor.ui.ultra.rememberUltraHaptics
+import org.kardani.parlor.ui.ultra.ultraPressBounce
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -27,6 +31,7 @@ fun NsfwSheet(
     onDismiss: () -> Unit,
 ) {
     val s = state.settings
+    val haptic = rememberUltraHaptics()
     val levels = s.nsfwLevels.ifEmpty { DEFAULT_NSFW_LEVELS }
     val types = s.nsfwTypes.ifEmpty { DEFAULT_NSFW_TYPES }
     var customText by remember(s.nsfwCustom) { mutableStateOf(s.nsfwCustom) }
@@ -44,7 +49,10 @@ fun NsfwSheet(
                 Text("NSFW mode", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Switch(
                     checked = s.nsfwEnabled,
-                    onCheckedChange = { vm.patchSettings(buildJsonObject { put("nsfwEnabled", it) }) },
+                    onCheckedChange = {
+                        haptic(if (it) UltraHaptic.ToggleOn else UltraHaptic.ToggleOff)
+                        vm.patchSettings(buildJsonObject { put("nsfwEnabled", it) })
+                    },
                 )
             }
 
@@ -56,13 +64,19 @@ fun NsfwSheet(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     levels.forEach { lvl ->
                         val active = lvl.id == s.nsfwLevel
+                        val chipShape = remember { SquircleShape(10.dp) }
                         Box(
                             Modifier
                                 .weight(1f)
                                 .height(34.dp)
-                                .background(if (active) ParlorColors.Raised else ParlorColors.Bg, RoundedCornerShape(8.dp))
-                                .border(1.dp, if (active) ParlorColors.AccentRule else ParlorColors.Hairline, RoundedCornerShape(8.dp))
-                                .clickable { vm.patchSettings(buildJsonObject { put("nsfwLevel", lvl.id) }) },
+                                .ultraPressBounce(
+                                    pressedScale = 0.95f,
+                                    haptic = UltraHaptic.Tick,
+                                    shape = chipShape,
+                                    onClick = { vm.patchSettings(buildJsonObject { put("nsfwLevel", lvl.id) }) },
+                                )
+                                .background(if (active) ParlorColors.Raised else ParlorColors.Bg, chipShape)
+                                .border(1.dp, if (active) ParlorColors.AccentRule else ParlorColors.Hairline, chipShape),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(lvl.label, fontSize = 12.sp, color = if (active) ParlorColors.TextPrimary else ParlorColors.TextSecondary)
@@ -75,12 +89,18 @@ fun NsfwSheet(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     types.forEach { t ->
                         val active = t.id == s.nsfwType
+                        val chipShape = remember { SquircleShape(9.dp) }
                         Box(
                             Modifier
                                 .height(30.dp)
-                                .background(if (active) ParlorColors.Raised else ParlorColors.Bg, RoundedCornerShape(8.dp))
-                                .border(1.dp, if (active) ParlorColors.AccentRule else ParlorColors.Hairline, RoundedCornerShape(8.dp))
-                                .clickable { vm.patchSettings(buildJsonObject { put("nsfwType", t.id) }) }
+                                .ultraPressBounce(
+                                    pressedScale = 0.95f,
+                                    haptic = UltraHaptic.Tick,
+                                    shape = chipShape,
+                                    onClick = { vm.patchSettings(buildJsonObject { put("nsfwType", t.id) }) },
+                                )
+                                .background(if (active) ParlorColors.Raised else ParlorColors.Bg, chipShape)
+                                .border(1.dp, if (active) ParlorColors.AccentRule else ParlorColors.Hairline, chipShape)
                                 .padding(horizontal = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {

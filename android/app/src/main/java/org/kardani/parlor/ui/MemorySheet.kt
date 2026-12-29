@@ -1,4 +1,4 @@
-package com.kardani.parlor.ui
+package org.kardani.parlor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,7 +17,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kardani.parlor.ui.theme.ParlorColors
+import org.kardani.parlor.ui.theme.ParlorColors
+import org.kardani.parlor.ui.ultra.UltraHaptic
+import org.kardani.parlor.ui.ultra.rememberUltraHaptics
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -27,6 +29,7 @@ fun MemorySheet(
     onDismiss: () -> Unit,
 ) {
     var tab by remember { mutableIntStateOf(0) }
+    val haptic = rememberUltraHaptics()
     val tabs = listOf("Stored", "Search", "Prompt")
 
     LaunchedEffect(tab) {
@@ -51,7 +54,7 @@ fun MemorySheet(
                 contentColor = ParlorColors.TextPrimary,
             ) {
                 tabs.forEachIndexed { idx, label ->
-                    Tab(selected = tab == idx, onClick = { tab = idx }, text = { Text(label, fontSize = 13.sp) })
+                    Tab(selected = tab == idx, onClick = { haptic(UltraHaptic.Tick); tab = idx }, text = { Text(label, fontSize = 13.sp) })
                 }
             }
 
@@ -66,6 +69,7 @@ fun MemorySheet(
 
 @Composable
 private fun StoredTab(vm: ParlorViewModel, state: ParlorUiState) {
+    val haptic = rememberUltraHaptics()
     var topic by remember { mutableStateOf("") }
     var fact by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf(false) }
@@ -124,10 +128,10 @@ private fun StoredTab(vm: ParlorViewModel, state: ParlorUiState) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(m.topic, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ParlorColors.Accent)
                         Row {
-                            IconButton(onClick = { vm.togglePinMemory(m.id, !m.pinned) }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { haptic(if (!m.pinned) UltraHaptic.ToggleOn else UltraHaptic.ToggleOff); vm.togglePinMemory(m.id, !m.pinned) }, modifier = Modifier.size(28.dp)) {
                                 Icon(Icons.Outlined.PushPin, contentDescription = "Pin", tint = if (m.pinned) ParlorColors.Accent else ParlorColors.TextMuted, modifier = Modifier.size(16.dp))
                             }
-                            IconButton(onClick = { vm.deleteMemory(m.id) }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { haptic(UltraHaptic.Reject); vm.deleteMemory(m.id) }, modifier = Modifier.size(28.dp)) {
                                 Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = ParlorColors.TextMuted, modifier = Modifier.size(16.dp))
                             }
                         }

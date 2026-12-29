@@ -1,4 +1,4 @@
-package com.kardani.parlor.data
+package org.kardani.parlor.data
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable

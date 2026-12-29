@@ -1,10 +1,10 @@
-package com.kardani.parlor.ui
+package org.kardani.parlor.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.ImageLoader
-import com.kardani.parlor.data.*
+import org.kardani.parlor.data.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +44,12 @@ data class ParlorUiState(
     val lastSpeed: String = "",
     val contextLabel: String = "",
     val bannerMessage: String? = null,
+    val bannerIsError: Boolean = false,
+    val glassEnabled: Boolean = true,
+    val glassBlurDp: Float = 8f,
+    val hapticsEnabled: Boolean = true,
+    val oledBlack: Boolean = false,
+    val fastAnimations: Boolean = false,
 )
 
 class ParlorViewModel(app: Application) : AndroidViewModel(app) {
@@ -66,6 +72,11 @@ class ParlorViewModel(app: Application) : AndroidViewModel(app) {
         ParlorUiState(
             serverUrl = prefs.serverUrl,
             password = prefs.password,
+            glassEnabled = prefs.glassEnabled,
+            glassBlurDp = prefs.glassBlurDp,
+            hapticsEnabled = prefs.hapticsEnabled,
+            oledBlack = prefs.oledBlack,
+            fastAnimations = prefs.fastAnimations,
         ),
     )
     val state: StateFlow<ParlorUiState> = _state.asStateFlow()
@@ -78,7 +89,13 @@ class ParlorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun avatarUrl(path: String?): String? = api.resolveAvatarUrl(path)
-    fun clearBanner() = _state.update { it.copy(bannerMessage = null) }
+    fun clearBanner() = _state.update { it.copy(bannerMessage = null, bannerIsError = false) }
+
+    fun setGlassEnabled(v: Boolean) { prefs.glassEnabled = v; _state.update { it.copy(glassEnabled = v) } }
+    fun setGlassBlurDp(v: Float) { val c = v.coerceIn(0f, 24f); prefs.glassBlurDp = c; _state.update { it.copy(glassBlurDp = c) } }
+    fun setHapticsEnabled(v: Boolean) { prefs.hapticsEnabled = v; _state.update { it.copy(hapticsEnabled = v) } }
+    fun setOledBlack(v: Boolean) { prefs.oledBlack = v; _state.update { it.copy(oledBlack = v) } }
+    fun setFastAnimations(v: Boolean) { prefs.fastAnimations = v; _state.update { it.copy(fastAnimations = v) } }
 
     fun connect(rawUrl: String, password: String, silent: Boolean = false) {
         val cleanUrl = rawUrl.trim().trimEnd('/').let {

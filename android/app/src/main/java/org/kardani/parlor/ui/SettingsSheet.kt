@@ -1,8 +1,7 @@
-package com.kardani.parlor.ui
+package org.kardani.parlor.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -11,9 +10,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kardani.parlor.ui.theme.ParlorColors
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.kardani.parlor.ui.theme.ParlorColors
+import org.kardani.parlor.ui.ultra.SquircleShape
+import org.kardani.parlor.ui.ultra.UltraHaptic
+import org.kardani.parlor.ui.ultra.rememberUltraHaptics
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -23,6 +25,7 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val s = state.settings
+    val haptic = rememberUltraHaptics()
     var tab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Persona", "Model", "Memory")
 
@@ -46,19 +49,27 @@ fun SettingsSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = ParlorColors.BgDeep,
+        containerColor = ParlorColors.bgDeep(state.oledBlack),
         contentColor = ParlorColors.TextPrimary,
     ) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.86f)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f)) {
             Text(
                 "Settings",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
-            TabRow(selectedTabIndex = tab, containerColor = ParlorColors.BgDeep, contentColor = ParlorColors.TextPrimary) {
+            TabRow(
+                selectedTabIndex = tab,
+                containerColor = ParlorColors.bgDeep(state.oledBlack),
+                contentColor = ParlorColors.TextPrimary,
+            ) {
                 tabs.forEachIndexed { idx, label ->
-                    Tab(selected = tab == idx, onClick = { tab = idx }, text = { Text(label, fontSize = 13.sp) })
+                    Tab(
+                        selected = tab == idx,
+                        onClick = { haptic(UltraHaptic.Tick); tab = idx },
+                        text = { Text(label, fontSize = 13.sp) },
+                    )
                 }
             }
 
@@ -71,13 +82,43 @@ fun SettingsSheet(
                         OutlinedTextField(userName, { userName = it }, label = { Text("Your name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                         OutlinedTextField(userDesc, { userDesc = it }, label = { Text("Your persona") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
                         OutlinedTextField(authorsNote, { authorsNote = it }, label = { Text("Author's note") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Compact mixed bubbles", fontSize = 13.sp)
-                            Switch(compact, { compact = it })
+                        ToggleRow("Compact mixed bubbles", compact) {
+                            haptic(if (it) UltraHaptic.ToggleOn else UltraHaptic.ToggleOff)
+                            compact = it
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Show model reasoning", fontSize = 13.sp)
-                            Switch(showThoughts, { showThoughts = it })
+                        ToggleRow("Show model reasoning", showThoughts) {
+                            haptic(if (it) UltraHaptic.ToggleOn else UltraHaptic.ToggleOff)
+                            showThoughts = it
+                        }
+
+                        HorizontalDivider(color = ParlorColors.Hairline, modifier = Modifier.padding(vertical = 4.dp))
+                        Text("Display and haptics (Ultra)", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ParlorColors.Accent)
+                        ToggleRow("UltraGlass liquid refraction", state.glassEnabled) {
+                            haptic(if (it) UltraHaptic.ToggleOn else UltraHaptic.ToggleOff)
+                            vm.setGlassEnabled(it)
+                        }
+                        if (state.glassEnabled) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Glass blur intensity", fontSize = 12.sp, color = ParlorColors.TextSecondary)
+                                Text("${state.glassBlurDp.toInt()} dp", fontSize = 12.sp, color = ParlorColors.TextMuted)
+                            }
+                            Slider(
+                                value = state.glassBlurDp,
+                                onValueChange = { vm.setGlassBlurDp(it) },
+                                valueRange = 0f..22f,
+                            )
+                        }
+                        ToggleRow("OLED pitch black", state.oledBlack) {
+                            haptic(if (it) UltraHaptic.ToggleOn else UltraHaptic.ToggleOff)
+                            vm.setOledBlack(it)
+                        }
+                        ToggleRow("UltraHaptics feedback", state.hapticsEnabled) {
+                            vm.setHapticsEnabled(it)
+                            if (it) haptic(UltraHaptic.ToggleOn)
+                        }
+                        ToggleRow("Faster animations (0.7×)", state.fastAnimations) {
+                            haptic(if (it) UltraHaptic.ToggleOn else UltraHaptic.ToggleOff)
+                            vm.setFastAnimations(it)
                         }
                     }
                     1 -> {
@@ -93,9 +134,9 @@ fun SettingsSheet(
                     else -> {
                         OutlinedTextField(embedBase, { embedBase = it }, label = { Text("Embeddings endpoint URL") }, placeholder = { Text("http://127.0.0.1:9932") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                         OutlinedTextField(embedModel, { embedModel = it }, label = { Text("Embedding model (optional)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Auto memory extraction", fontSize = 13.sp)
-                            Switch(memEnabled, { memEnabled = it })
+                        ToggleRow("Auto memory extraction", memEnabled) {
+                            haptic(if (it) UltraHaptic.ToggleOn else UltraHaptic.ToggleOff)
+                            memEnabled = it
                         }
                         OutlinedTextField(memInt, { memInt = it }, label = { Text("Extract every N messages") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     }
@@ -104,6 +145,7 @@ fun SettingsSheet(
 
             Button(
                 onClick = {
+                    haptic(UltraHaptic.Confirm)
                     vm.patchSettings(
                         buildJsonObject {
                             put("userName", userName.trim().ifBlank { "You" })
@@ -126,10 +168,22 @@ fun SettingsSheet(
                     vm.refreshStatus()
                     onDismiss()
                 },
-                modifier = Modifier.fillMaxWidth().padding(16.dp).height(42.dp),
-                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(16.dp).height(44.dp),
+                shape = SquircleShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = ParlorColors.TextPrimary, contentColor = ParlorColors.Bg),
             ) { Text("Save settings") }
         }
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 13.sp, color = ParlorColors.TextPrimary)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

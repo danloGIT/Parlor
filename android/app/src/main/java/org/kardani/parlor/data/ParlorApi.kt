@@ -1,4 +1,4 @@
-package com.kardani.parlor.data
+package org.kardani.parlor.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

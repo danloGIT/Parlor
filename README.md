@@ -67,9 +67,9 @@ Open `http://127.0.0.1:7000`, add a character (or import [`examples/starter-lyra
 
 ---
 
-## Android Client (Kotlin / Jetpack Compose — `com.kardani.parlor`)
+## Android Client (Kotlin / Jetpack Compose — `org.kardani.parlor`)
 
-The native Android client lives in [`android/`](android/) under package **`com.kardani.parlor`** and connects to any running Parlor server (HTTP or HTTPS — e.g. via Tailscale on your phone) using **Hybrid `X25519 + ML-KEM-768` Post-Quantum encryption** (via BouncyCastle 1.80).
+The native Android client lives in [`android/`](android/) under package **`org.kardani.parlor`**, connects to any running Parlor server (HTTP or HTTPS — e.g. via Tailscale on your phone) using **Hybrid `X25519 + ML-KEM-768` Post-Quantum encryption** (via BouncyCastle 1.80), and ports **UltraGlass** (AGSL Liquid Glass refraction & progressive frosted bars), **UltraHaptics**, **UltraMotion** (spring physics), **SquircleShape**, and **UltraToast** from [`danloGIT/UltraUntis`](https://github.com/danloGIT/UltraUntis).
 
 ### Build Debug APK
 1. Install **Android Studio** (or JDK 17/21 + Android SDK Platform 36).
