@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Parlor">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0f0f10" stroke="#2a2a2d" stroke-width="2" />
+  <rect x="16" y="14" width="5" height="36" rx="2.5" fill="#d99b4e" />
+  <rect x="27" y="17" width="21" height="7" rx="3.5" fill="#ededed" />
+  <rect x="27" y="28.5" width="16" height="7" rx="3.5" fill="#a1a1a6" />
+  <rect x="27" y="40" width="11" height="7" rx="3.5" fill="#d99b4e" fill-opacity="0.4" />
+</svg>

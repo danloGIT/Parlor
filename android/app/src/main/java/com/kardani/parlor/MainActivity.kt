@@ -1,4 +1,4 @@
-package com.danlogit.parlor
+package com.kardani.parlor
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -7,10 +7,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.danlogit.parlor.ui.ChatScreen
-import com.danlogit.parlor.ui.ConnectScreen
-import com.danlogit.parlor.ui.ParlorViewModel
-import com.danlogit.parlor.ui.theme.ParlorTheme
+import com.kardani.parlor.ui.ChatScreen
+import com.kardani.parlor.ui.ConnectScreen
+import com.kardani.parlor.ui.ParlorViewModel
+import com.kardani.parlor.ui.theme.ParlorTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

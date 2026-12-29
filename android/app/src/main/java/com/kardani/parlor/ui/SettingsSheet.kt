@@ -1,4 +1,4 @@
-package com.danlogit.parlor.ui
+package com.kardani.parlor.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -11,7 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.danlogit.parlor.ui.theme.ParlorColors
+import com.kardani.parlor.ui.theme.ParlorColors
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 

@@ -1,4 +1,4 @@
-package com.danlogit.parlor.data
+package com.kardani.parlor.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,6 +36,10 @@ class ParlorApi {
 
     @Volatile var baseUrl: String = ""
     @Volatile var password: String = ""
+    val pq = PqCrypto(json)
+
+    fun pqInfo(): PqSession? = pq.session
+    fun resetPq() = pq.reset()
 
     fun resolveAvatarUrl(path: String?): String? {
         if (path.isNullOrBlank()) return null
@@ -58,19 +62,38 @@ class ParlorApi {
         method: String = "GET",
         bodyJson: String? = null,
     ): T = withContext(Dispatchers.IO) {
-        val body = bodyJson?.toRequestBody(jsonMedia)
-            ?: if (method == "POST" || method == "PUT") "{}".toRequestBody(jsonMedia) else null
-        val req = reqBuilder(path).method(method, body).build()
-        httpClient.newCall(req).execute().use { res ->
-            val raw = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                val msg = runCatching {
-                    json.decodeFromString<JsonObject>(raw)["error"]?.jsonPrimitive?.content
-                }.getOrNull() ?: "HTTP ${res.code}"
-                throw IllegalStateException(msg)
+        val usePq = !path.startsWith("/api/pq/")
+        val basePath = path.substringBefore('?')
+        var retried = false
+        while (true) {
+            val pqSess = if (usePq) runCatching { pq.ensureSession(httpClient, baseUrl) }.getOrNull() else null
+            val payloadStr = if (pqSess != null && bodyJson != null && (method == "POST" || method == "PUT")) {
+                pq.encryptString(pqSess, bodyJson, "req|$method|$basePath")
+            } else bodyJson
+            val body = payloadStr?.toRequestBody(jsonMedia)
+                ?: if (method == "POST" || method == "PUT") "{}".toRequestBody(jsonMedia) else null
+            val rb = reqBuilder(path).method(method, body)
+            pqSess?.let { rb.header("X-Parlor-PQ", it.sessionId) }
+            httpClient.newCall(rb.build()).execute().use { res ->
+                if (res.code == 440 && usePq && !retried) {
+                    pq.reset()
+                    retried = true
+                } else {
+                    var raw = res.body?.string().orEmpty()
+                    if (pqSess != null && res.header("X-Parlor-PQ-Encrypted") == "1" && raw.isNotBlank()) {
+                        raw = pq.decryptString(pqSess, raw, "res|${res.code}|$basePath")
+                    }
+                    if (!res.isSuccessful) {
+                        val msg = runCatching {
+                            json.decodeFromString<JsonObject>(raw)["error"]?.jsonPrimitive?.content
+                        }.getOrNull() ?: "HTTP ${res.code}"
+                        throw IllegalStateException(msg)
+                    }
+                    return@withContext json.decodeFromString<T>(raw)
+                }
             }
-            json.decodeFromString<T>(raw)
         }
+        error("Unreachable")
     }
 
     suspend fun checkHealth(): Boolean = withContext(Dispatchers.IO) {
@@ -133,10 +156,26 @@ class ParlorApi {
     suspend fun getChat(id: String): ChatThreadView = requestJson("/api/chats/${enc(id)}")
     suspend fun createThread(id: String, title: String? = null): ChatThreadView =
         requestJson("/api/chats/${enc(id)}/threads", "POST", buildJsonObject { title?.let { put("title", it) } }.toString())
+    suspend fun renameThread(id: String, tid: String, title: String): ChatThreadView =
+        requestJson("/api/chats/${enc(id)}/threads/${enc(tid)}", "PUT", buildJsonObject { put("title", title) }.toString())
+    suspend fun deleteThread(id: String, tid: String): ChatThreadView =
+        requestJson("/api/chats/${enc(id)}/threads/${enc(tid)}", "DELETE")
+    suspend fun resetChat(id: String): ChatThreadView =
+        requestJson("/api/chats/${enc(id)}/reset", "POST")
     suspend fun selectThread(id: String, tid: String): ChatThreadView =
         requestJson("/api/chats/${enc(id)}/threads/${enc(tid)}/select", "POST")
     suspend fun forkChat(id: String, messageId: String): ChatThreadView =
         requestJson("/api/chats/${enc(id)}/fork", "POST", buildJsonObject { put("messageId", messageId) }.toString())
+    suspend fun generateRecap(id: String): StoryRecap? =
+        requestJson<RecapResponse>("/api/chats/${enc(id)}/recap", "POST").recap
+    suspend fun searchAll(id: String, query: String, scope: String): List<SearchHit> =
+        requestJson<SearchResponse>("/api/search/${enc(id)}?q=${enc(query)}&scope=${enc(scope)}").results
+    suspend fun toggleStar(id: String, mid: String, starred: Boolean): ChatMessage =
+        requestJson<MessageUpdateResponse>(
+            "/api/chats/${enc(id)}/messages/${enc(mid)}",
+            "PUT",
+            buildJsonObject { put("starred", starred) }.toString(),
+        ).message ?: error("Star failed")
 
     suspend fun swipeMessage(id: String, mid: String, swipeIndex: Int): ChatMessage =
         requestJson<MessageUpdateResponse>(
@@ -211,30 +250,38 @@ class ParlorApi {
     suspend fun searchMemories(id: String, query: String): MemorySearchResponse =
         requestJson("/api/memories/${enc(id)}/search", "POST", buildJsonObject { put("query", query) }.toString())
 
-    // SSE Streaming Send / Regenerate / Continue
+    // SSE Streaming Send / Regenerate / Continue (Post-Quantum encrypted)
     suspend fun streamSend(
         charId: String,
         mode: String,
         content: String,
+        directorNote: String = "",
         onCallCreated: (Call) -> Unit,
         onMeta: (SseMetaPayload) -> Unit,
         onToken: (String) -> Unit,
         onDone: (SseDonePayload) -> Unit,
         onError: (String) -> Unit,
     ) = withContext(Dispatchers.IO) {
-        val bodyStr = buildJsonObject {
+        val sendPath = "/api/chats/${enc(charId)}/send"
+        val plainBody = buildJsonObject {
             put("mode", mode)
             put("content", content)
+            if (directorNote.isNotBlank()) put("directorNote", directorNote)
         }.toString()
-        val req = reqBuilder("/api/chats/${enc(charId)}/send")
+        val pqSess = runCatching { pq.ensureSession(httpClient, baseUrl) }.getOrNull()
+        val reqBodyStr = if (pqSess != null) pq.encryptString(pqSess, plainBody, "req|POST|$sendPath") else plainBody
+        val rb = reqBuilder(sendPath)
             .header("Accept", "text/event-stream")
-            .post(bodyStr.toRequestBody(jsonMedia))
-            .build()
-        val call = httpClient.newCall(req)
+            .post(reqBodyStr.toRequestBody(jsonMedia))
+        pqSess?.let { rb.header("X-Parlor-PQ", it.sessionId) }
+        val call = httpClient.newCall(rb.build())
         onCallCreated(call)
         call.execute().use { res ->
             if (!res.isSuccessful || res.body == null) {
-                val raw = res.body?.string().orEmpty()
+                var raw = res.body?.string().orEmpty()
+                if (pqSess != null && res.header("X-Parlor-PQ-Encrypted") == "1" && raw.isNotBlank()) {
+                    raw = runCatching { pq.decryptString(pqSess, raw, "res|${res.code}|$sendPath") }.getOrDefault(raw)
+                }
                 val msg = runCatching {
                     json.decodeFromString<JsonObject>(raw)["error"]?.jsonPrimitive?.content
                 }.getOrNull() ?: "HTTP ${res.code}"
@@ -254,9 +301,19 @@ class ParlorApi {
                     }
                     line.isEmpty() -> {
                         if (dataBuf.isNotEmpty()) {
-                            val payload = dataBuf.toString()
+                            var evName = currentEvent
+                            var payload = dataBuf.toString()
                             dataBuf.clear()
-                            when (currentEvent) {
+                            if (evName == "pq" && pqSess != null) {
+                                val dec = runCatching { pq.decryptString(pqSess, payload, "sse|$sendPath") }.getOrNull()
+                                if (dec != null) {
+                                    runCatching { json.decodeFromString<SsePqWrapper>(dec) }.onSuccess { wrap ->
+                                        evName = wrap.event
+                                        payload = wrap.data?.toString().orEmpty()
+                                    }
+                                }
+                            }
+                            when (evName) {
                                 "meta" -> runCatching { json.decodeFromString<SseMetaPayload>(payload) }.onSuccess(onMeta)
                                 "token" -> runCatching { json.decodeFromString<SseTokenPayload>(payload) }.onSuccess { onToken(it.content) }
                                 "done" -> runCatching { json.decodeFromString<SseDonePayload>(payload) }.onSuccess(onDone)

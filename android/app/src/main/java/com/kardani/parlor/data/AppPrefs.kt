@@ -1,4 +1,4 @@
-package com.danlogit.parlor.data
+package com.kardani.parlor.data
 
 import android.content.Context
 

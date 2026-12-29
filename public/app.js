@@ -14,16 +14,61 @@
     abortCtrl: null,
     editingMsgId: null,
     activeLoreMap: {},
+    activeTagFilter: '',
+    searchScope: 'all',
+    searchTimer: null,
+    recapOpen: true,
   };
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
+  function updatePqBadge() {
+    const badge = $('btnPqBadge');
+    const txt = $('pqBadgeText');
+    if (!badge || !txt) return;
+    const info = window.ParlorPQ?.getInfo?.();
+    if (info) {
+      badge.classList.add('active');
+      txt.textContent = info.mode === 'hybrid' ? 'PQ · Hybrid' : 'PQ · ML-KEM';
+      badge.title = `${info.suite} (${info.engine})`;
+    } else {
+      badge.classList.remove('active');
+      txt.textContent = 'PQ';
+      badge.title = 'Post-Quantum encryption negotiating';
+    }
+  }
+
   async function api(path, opts = {}) {
-    const res = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) }, ...opts });
-    if (res.status === 401 && !path.startsWith('/api/auth/')) { showLogin(); throw new Error('Session expired'); }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    return data;
+    const method = (opts.method || 'GET').toUpperCase();
+    const skipPq = path.startsWith('/api/pq/') || !window.ParlorPQ;
+    const attempt = async (retryOn440) => {
+      let pqSession = null;
+      if (!skipPq) {
+        try { pqSession = await window.ParlorPQ.ensureSession(); updatePqBadge(); } catch {}
+      }
+      const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+      let body = opts.body;
+      if (pqSession) {
+        headers['X-Parlor-PQ'] = pqSession.sessionId;
+        if (typeof body === 'string' && body.length > 0 && (method === 'POST' || method === 'PUT')) {
+          const parsed = JSON.parse(body);
+          body = JSON.stringify(await window.ParlorPQ.encryptJson(parsed, `req|${method}|${path.split('?')[0]}`));
+        }
+      }
+      const res = await fetch(path, { credentials: 'same-origin', ...opts, method, headers, body });
+      if (res.status === 440 && retryOn440 && window.ParlorPQ) {
+        window.ParlorPQ.reset();
+        return attempt(false);
+      }
+      let data = await res.json().catch(() => ({}));
+      if (pqSession && data && data.pq === 1 && res.headers.get('X-Parlor-PQ-Encrypted') === '1') {
+        data = await window.ParlorPQ.decryptJson(data, `res|${res.status}|${path.split('?')[0]}`);
+      }
+      if (res.status === 401 && !path.startsWith('/api/auth/')) { showLogin(); throw new Error('Session expired'); }
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    };
+    return attempt(true);
   }
 
   function resolveNames(text) {
@@ -207,6 +252,8 @@
     $('addCharModal').hidden = true;
     $('settingsModal').hidden = true;
     $('editMsgModal').hidden = true;
+    $('threadsModal').hidden = true;
+    $('searchModal').hidden = true;
     $('affinityPopover').hidden = true;
     closeNsfwPopover();
   }
@@ -268,12 +315,40 @@
     }
   }
 
-  // ---------- Sidebar Character List ----------
+  // ---------- Sidebar Character List & Tag Filters ----------
+  function renderTagFilters() {
+    const bar = $('charTagBar');
+    const tags = [...new Set(state.characters.flatMap((c) => c.tags || []).map((t) => t.trim()).filter(Boolean))].slice(0, 12);
+    if (!tags.length) { bar.hidden = true; return; }
+    bar.hidden = false;
+    bar.innerHTML = '';
+    const allChip = document.createElement('button');
+    allChip.type = 'button'; allChip.className = 'tag-chip' + (!state.activeTagFilter ? ' active' : ''); allChip.textContent = 'All';
+    allChip.onclick = () => { state.activeTagFilter = ''; renderCharList(); };
+    bar.appendChild(allChip);
+    for (const tag of tags) {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'tag-chip' + (state.activeTagFilter === tag ? ' active' : ''); btn.textContent = tag;
+      btn.onclick = () => { state.activeTagFilter = state.activeTagFilter === tag ? '' : tag; renderCharList(); };
+      bar.appendChild(btn);
+    }
+  }
+
   function renderCharList() {
-    const q = $('charSearch').value.trim().toLowerCase();
+    renderTagFilters();
+    const rawQ = $('charSearch').value;
+    const q = rawQ.trim().toLowerCase();
+    $('btnClearCharSearch').hidden = !rawQ;
+    $('charSearchHint').hidden = Boolean(rawQ);
     const list = $('charList');
     list.innerHTML = '';
-    const filtered = state.characters.filter((c) => !q || c.name.toLowerCase().includes(q) || (c.tags || []).some((t) => t.toLowerCase().includes(q)));
+    const filtered = state.characters.filter((c) => {
+      if (state.activeTagFilter && !(c.tags || []).includes(state.activeTagFilter)) return false;
+      if (!q) return true;
+      return c.name.toLowerCase().includes(q)
+        || (c.tags || []).some((t) => t.toLowerCase().includes(q))
+        || (c.lastMessagePreview || '').toLowerCase().includes(q);
+    });
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'hint-text'; empty.style.padding = '12px 8px';
@@ -370,6 +445,31 @@
       ic.append(lbl, tx); col.appendChild(ic);
     }
 
+    // Collapsible Story Recap card
+    const recap = state.chat?.recap;
+    if (recap?.summary) {
+      const rc = document.createElement('div'); rc.className = 'recap-card';
+      const rh = document.createElement('div'); rh.className = 'recap-head';
+      rh.innerHTML = `<span>Story recap</span><span class="mono muted">${state.recapOpen ? 'Hide' : 'Show'}</span>`;
+      rh.onclick = () => { state.recapOpen = !state.recapOpen; renderMessages(false); };
+      rc.appendChild(rh);
+      if (state.recapOpen) {
+        const rb = document.createElement('div'); rb.className = 'recap-body';
+        const sum = document.createElement('div'); sum.textContent = recap.summary; rb.appendChild(sum);
+        if (recap.beats?.length) {
+          const ul = document.createElement('ul'); ul.className = 'recap-list';
+          for (const b of recap.beats) { const li = document.createElement('li'); li.textContent = b; ul.appendChild(li); }
+          rb.appendChild(ul);
+        }
+        if (recap.hooks?.length) {
+          const hk = document.createElement('div'); hk.className = 'hint-text';
+          hk.textContent = `Open threads: ${recap.hooks.join(' · ')}`; rb.appendChild(hk);
+        }
+        rc.appendChild(rb);
+      }
+      col.appendChild(rc);
+    }
+
     const msgs = state.chat?.messages || [];
     if (!msgs.length) {
       const e = document.createElement('div'); e.className = 'empty-state'; e.textContent = `Begin your scene with ${state.activeChar.name}`; col.appendChild(e); return;
@@ -422,10 +522,14 @@
       const regen = document.createElement('button'); regen.type = 'button'; regen.className = 'turn-act-btn'; regen.textContent = 'Regenerate'; regen.onclick = () => sendTurn('regenerate');
       bar.appendChild(regen);
     }
+    const star = document.createElement('button');
+    star.type = 'button'; star.className = 'turn-act-btn' + (m.starred ? ' starred' : '');
+    star.textContent = m.starred ? 'Starred' : 'Star';
+    star.onclick = () => toggleStarMessage(m);
     const fork = document.createElement('button'); fork.type = 'button'; fork.className = 'turn-act-btn'; fork.textContent = 'Fork'; fork.onclick = () => forkFromMessage(m.id);
     const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'turn-act-btn'; edit.textContent = 'Edit'; edit.onclick = () => openEditMsg(m);
     const del = document.createElement('button'); del.type = 'button'; del.className = 'turn-act-btn'; del.textContent = 'Delete'; del.onclick = () => deleteMessage(m.id);
-    bar.append(fork, edit, del);
+    bar.append(star, fork, edit, del);
     if (m.role === 'assistant' && m.meta?.tps) {
       const spd = document.createElement('span'); spd.className = 'turn-meta-speed mono'; spd.textContent = `${m.meta.tps} t/s`; bar.appendChild(spd);
     }
@@ -476,11 +580,17 @@
     if (!state.activeId) return;
     if (state.streaming) { state.abortCtrl?.abort(); return; }
     let content = '';
+    let directorNote = $('directorInput')?.value?.trim() || '';
     if (mode === 'send') {
       content = $('composerInput').value.trim();
       if (!content) return;
       $('composerInput').value = ''; autoSizeComposer();
       $('suggestionBar').hidden = true;
+    }
+    if (directorNote) {
+      $('directorInput').value = '';
+      $('directorBar').hidden = true;
+      $('pillDirector').classList.remove('active');
     }
     setStreaming(true);
     state.abortCtrl = new AbortController();
@@ -497,9 +607,20 @@
     renderMessages(true);
 
     try {
-      const res = await fetch(`/api/chats/${encodeURIComponent(state.activeId)}/send`, {
-        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        signal: state.abortCtrl.signal, body: JSON.stringify({ mode, content }),
+      const sendPath = `/api/chats/${encodeURIComponent(state.activeId)}/send`;
+      let pqSession = null;
+      if (window.ParlorPQ) {
+        try { pqSession = await window.ParlorPQ.ensureSession(); updatePqBadge(); } catch {}
+      }
+      const reqHeaders = { 'Content-Type': 'application/json' };
+      let reqBody = JSON.stringify({ mode, content, directorNote });
+      if (pqSession) {
+        reqHeaders['X-Parlor-PQ'] = pqSession.sessionId;
+        reqBody = JSON.stringify(await window.ParlorPQ.encryptJson({ mode, content, directorNote }, `req|POST|${sendPath}`));
+      }
+      const res = await fetch(sendPath, {
+        method: 'POST', credentials: 'same-origin', headers: reqHeaders,
+        signal: state.abortCtrl.signal, body: reqBody,
       });
       if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
       const reader = res.body.getReader(), decoder = new TextDecoder();
@@ -517,21 +638,27 @@
             else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
           }
           if (!dataStr) continue;
-          const payload = JSON.parse(dataStr);
-          if (currentEvent === 'meta') {
+          let evName = currentEvent;
+          let payload = JSON.parse(dataStr);
+          if (evName === 'pq' && payload.pq === 1 && pqSession) {
+            const inner = await window.ParlorPQ.decryptJson(payload, `sse|${sendPath}`);
+            evName = inner.event;
+            payload = inner.data;
+          }
+          if (evName === 'meta') {
             if (payload.userMessage) { const uIdx = state.chat.messages.findIndex((m) => m.id === 'tmp-u'); if (uIdx >= 0) state.chat.messages[uIdx] = payload.userMessage; }
             if (payload.estimatedTokens) {
               const limit = state.settings?.context_limit || 65536;
               $('contextMeter').textContent = `${(payload.estimatedTokens / 1000).toFixed(1)}k / ${Math.round(limit / 1024)}k (${Math.min(100, Math.round(payload.estimatedTokens / limit * 100))}%)`;
             }
-          } else if (currentEvent === 'token') {
+          } else if (evName === 'token') {
             const target = mode === 'continue' ? state.chat.messages[state.chat.messages.length - 1] : state.chat.messages.find((m) => m.id === tempId);
             if (target) {
               target.content = mode === 'continue' ? `${baseText}\n\n${payload.content}` : payload.content;
               const turnEl = document.querySelector(`.turn[data-mid="${target.id}"] .turn-stack`);
               if (turnEl) { renderTurnContent(turnEl, target); const sc = $('messageScroll'); if (sc.scrollHeight - sc.scrollTop - sc.clientHeight < 180) sc.scrollTop = sc.scrollHeight; }
             }
-          } else if (currentEvent === 'done') {
+          } else if (evName === 'done') {
             const idx = mode === 'continue' ? state.chat.messages.length - 1 : state.chat.messages.findIndex((m) => m.id === tempId);
             if (idx >= 0) state.chat.messages[idx] = payload.message;
             if (payload.timings?.tps) $('replySpeed').textContent = `${payload.timings.tps} t/s`;
@@ -543,7 +670,7 @@
                 try { state.memory = await api(`/api/memories/${encodeURIComponent(state.activeId)}`); updateAffinityPill(); populateWorldDrawer(); populateMemoryDrawer(); } catch {}
               }, 8000);
             }
-          } else if (currentEvent === 'error') throw new Error(payload.error || 'Stream error');
+          } else if (evName === 'error') throw new Error(payload.error || 'Stream error');
         }
       }
     } catch (err) {
@@ -561,9 +688,101 @@
     if (idx >= 0) state.chat.messages[idx] = res.message;
     renderMessages(false);
   }
+  async function toggleStarMessage(m) {
+    const res = await api(`/api/chats/${encodeURIComponent(state.activeId)}/messages/${encodeURIComponent(m.id)}`, { method: 'PUT', body: JSON.stringify({ starred: !m.starred }) });
+    const idx = state.chat.messages.findIndex((x) => x.id === m.id);
+    if (idx >= 0) state.chat.messages[idx] = res.message;
+    renderMessages(false);
+  }
   async function forkFromMessage(mid) {
     state.chat = await api(`/api/chats/${encodeURIComponent(state.activeId)}/fork`, { method: 'POST', body: JSON.stringify({ messageId: mid }) });
     renderThreadDropdown(); renderMessages(true);
+  }
+
+  // ---------- Chats & Branches Manager ----------
+  function renderThreadsModal() {
+    const list = $('threadsList'); list.innerHTML = '';
+    const threads = state.chat?.threads || [];
+    for (const t of threads) {
+      const row = document.createElement('div');
+      row.className = 'thread-row' + (t.id === state.chat.activeThreadId ? ' active' : '');
+      const info = document.createElement('div'); info.className = 'thread-row-info';
+      const title = document.createElement('div'); title.className = 'thread-row-title'; title.textContent = t.title;
+      const meta = document.createElement('div'); meta.className = 'thread-row-meta mono'; meta.textContent = `${t.messageCount} msgs${t.id === state.chat.activeThreadId ? ' · Active' : ''}`;
+      info.append(title, meta);
+      info.onclick = async () => {
+        state.chat = await api(`/api/chats/${encodeURIComponent(state.activeId)}/threads/${encodeURIComponent(t.id)}/select`, { method: 'POST' });
+        renderThreadDropdown(); renderMessages(true); populateWorldDrawer(); renderThreadsModal();
+      };
+
+      const btns = document.createElement('div'); btns.className = 'thread-row-btns';
+      const ren = document.createElement('button'); ren.type = 'button'; ren.className = 'btn btn-ghost btn-sm'; ren.textContent = 'Rename';
+      ren.onclick = async () => {
+        const next = prompt('Rename chat', t.title);
+        if (!next || !next.trim()) return;
+        state.chat = await api(`/api/chats/${encodeURIComponent(state.activeId)}/threads/${encodeURIComponent(t.id)}`, { method: 'PUT', body: JSON.stringify({ title: next.trim() }) });
+        renderThreadDropdown(); renderThreadsModal();
+      };
+      const del = document.createElement('button'); del.type = 'button'; del.className = 'btn btn-danger-ghost btn-sm'; del.textContent = 'Delete';
+      del.disabled = threads.length <= 1;
+      del.onclick = async () => {
+        if (!confirm(`Delete "${t.title}"?`)) return;
+        state.chat = await api(`/api/chats/${encodeURIComponent(state.activeId)}/threads/${encodeURIComponent(t.id)}`, { method: 'DELETE' });
+        renderThreadDropdown(); renderMessages(true); renderThreadsModal();
+      };
+      btns.append(ren, del);
+      row.append(info, btns);
+      list.appendChild(row);
+    }
+  }
+
+  // ---------- Unified Global / In-Chat Search ----------
+  async function runGlobalSearch() {
+    if (!state.activeId) return;
+    const q = $('globalSearchInput').value.trim();
+    const scope = state.searchScope;
+    const box = $('globalSearchResults');
+    if (!q && scope !== 'starred') {
+      $('globalSearchMeta').textContent = 'Type to search across chats, memories, lore, and world posts';
+      box.innerHTML = ''; return;
+    }
+    const res = await api(`/api/search/${encodeURIComponent(state.activeId)}?q=${encodeURIComponent(q)}&scope=${encodeURIComponent(scope)}`);
+    $('globalSearchMeta').textContent = `${res.results.length} ${res.results.length === 1 ? 'result' : 'results'}`;
+    box.innerHTML = '';
+    for (const hit of res.results) {
+      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'search-hit';
+      const top = document.createElement('div'); top.className = 'search-hit-top';
+      const kLbl = hit.kind === 'chat' ? `${hit.threadTitle} · ${hit.role}${hit.starred ? ' · Starred' : ''}`
+        : hit.kind === 'memory' ? `Memory · ${hit.topic}`
+        : hit.kind === 'lore' ? `Lore · ${hit.title}`
+        : hit.kind === 'world_post' ? `Post · ${hit.author}`
+        : `Text · ${hit.author}`;
+      top.textContent = kLbl;
+      const snip = document.createElement('div'); snip.className = 'search-hit-snippet'; snip.textContent = hit.snippet;
+      btn.append(top, snip);
+      btn.onclick = async () => {
+        closeModals();
+        if (hit.kind === 'chat') {
+          if (hit.threadId !== state.chat.activeThreadId) {
+            state.chat = await api(`/api/chats/${encodeURIComponent(state.activeId)}/threads/${encodeURIComponent(hit.threadId)}/select`, { method: 'POST' });
+            renderThreadDropdown(); renderMessages(false);
+          }
+          setTimeout(() => {
+            const el = document.querySelector(`.turn[data-mid="${hit.messageId}"]`);
+            if (el) {
+              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              el.classList.add('jump-highlight');
+              setTimeout(() => el.classList.remove('jump-highlight'), 2200);
+            }
+          }, 80);
+        } else if (hit.kind === 'memory') {
+          $('pillMemories').click();
+        } else {
+          $('pillWorld').click();
+        }
+      };
+      box.appendChild(btn);
+    }
   }
   function openEditMsg(m) { state.editingMsgId = m.id; $('editMsgText').value = m.content; $('editMsgModal').hidden = false; $('editMsgText').focus(); }
   async function deleteMessage(mid) {
@@ -785,9 +1004,89 @@
   };
   $('btnLogout').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); showLogin(); };
   $('charSearch').oninput = renderCharList;
+  $('btnClearCharSearch').onclick = () => { $('charSearch').value = ''; renderCharList(); $('charSearch').focus(); };
   $('btnOpenSidebar').onclick = () => { $('sidebar').classList.add('open'); $('mobileBackdrop').hidden = false; };
   $('btnCloseSidebar').onclick = closeSidebar;
   $('mobileBackdrop').onclick = () => { closeSidebar(); closeDrawers(); $('affinityPopover').hidden = true; };
+
+  // Keyboard shortcuts (/ focuses sidebar search, Ctrl+K opens global search)
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (state.activeId) { $('searchModal').hidden = false; $('globalSearchInput').focus(); runGlobalSearch(); }
+    } else if (e.key === '/' && !e.target.closest('input, textarea, select') && !$('appShell').hidden) {
+      e.preventDefault();
+      $('charSearch').focus();
+    } else if (e.key === 'Escape') {
+      if (!$('searchModal').hidden || !$('threadsModal').hidden) closeModals();
+    }
+  });
+
+  // Search Modal
+  $('btnOpenSearch').onclick = () => { if (!state.activeId) return; $('searchModal').hidden = false; $('globalSearchInput').focus(); runGlobalSearch(); };
+  $('globalSearchInput').oninput = () => { clearTimeout(state.searchTimer); state.searchTimer = setTimeout(runGlobalSearch, 180); };
+  document.querySelectorAll('[data-srchscope]').forEach((tab) => {
+    tab.onclick = () => {
+      document.querySelectorAll('[data-srchscope]').forEach((t) => t.classList.remove('active')); tab.classList.add('active');
+      state.searchScope = tab.dataset.srchscope; runGlobalSearch();
+    };
+  });
+
+  // Chats & Branches Modal
+  $('btnOpenThreads').onclick = () => { if (!state.activeId) return; $('threadsStatus').textContent = ''; renderThreadsModal(); $('threadsModal').hidden = false; };
+  $('btnCreateChat').onclick = async () => {
+    if (!state.activeId) return;
+    const title = $('newThreadTitle').value.trim();
+    state.chat = await api(`/api/chats/${encodeURIComponent(state.activeId)}/threads`, { method: 'POST', body: JSON.stringify({ title: title || undefined }) });
+    $('newThreadTitle').value = '';
+    renderThreadDropdown(); renderMessages(true); renderThreadsModal();
+  };
+  $('btnGenRecap').onclick = async () => {
+    if (!state.activeId) return;
+    $('btnGenRecap').disabled = true; $('threadsStatus').textContent = 'Generating recap…';
+    try {
+      const res = await api(`/api/chats/${encodeURIComponent(state.activeId)}/recap`, { method: 'POST' });
+      state.chat.recap = res.recap; state.recapOpen = true;
+      renderMessages(false); $('threadsStatus').textContent = 'Recap updated';
+    } catch (err) { $('threadsStatus').textContent = err.message; }
+    finally { $('btnGenRecap').disabled = false; }
+  };
+  $('btnExportMd').onclick = async () => {
+    if (!state.activeId) return;
+    try {
+      const data = await api(`/api/chats/${encodeURIComponent(state.activeId)}/export-md`);
+      if (data.markdown) {
+        const blob = new Blob([data.markdown], { type: 'text/markdown;charset=utf-8' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = data.filename || 'chat.md'; a.click(); URL.revokeObjectURL(a.href);
+        $('threadsStatus').textContent = 'Exported';
+      }
+    } catch {
+      window.open(`/api/chats/${encodeURIComponent(state.activeId)}/export-md`, '_blank');
+    }
+  };
+  $('btnResetThread').onclick = async () => {
+    if (!state.activeId || !confirm('Reset this chat back to the opening message?')) return;
+    state.chat = await api(`/api/chats/${encodeURIComponent(state.activeId)}/reset`, { method: 'POST' });
+    renderThreadDropdown(); renderMessages(true); renderThreadsModal(); $('threadsStatus').textContent = 'Chat reset';
+  };
+
+  // One-Turn Scene Director
+  $('pillDirector').onclick = () => {
+    const open = $('directorBar').hidden;
+    $('directorBar').hidden = !open;
+    $('pillDirector').classList.toggle('active', open);
+    if (open) $('directorInput').focus();
+  };
+  document.querySelectorAll('.dir-chip').forEach((btn) => {
+    btn.onclick = () => { $('directorInput').value = btn.dataset.dir || ''; $('directorInput').focus(); };
+  });
+  $('btnClearDirector').onclick = () => { $('directorInput').value = ''; $('directorBar').hidden = true; $('pillDirector').classList.remove('active'); };
+
+  // PQ badge click shows current cipher suite
+  $('btnPqBadge').onclick = () => {
+    const info = window.ParlorPQ?.getInfo?.();
+    $('replySpeed').textContent = info ? `${info.mode === 'hybrid' ? 'X25519+ML-KEM-768' : 'ML-KEM-768'} · ${info.engine}` : 'PQ pending';
+  };
 
   // Affinity popover
   $('btnAffinity').onclick = () => { $('affinityPopover').hidden = !$('affinityPopover').hidden; };
@@ -800,15 +1099,10 @@
     updateAffinityPill(); $('affinityPopover').hidden = true;
   };
 
-  // Thread selector & new branch
+  // Thread selector
   $('threadSelect').onchange = async (e) => {
     state.chat = await api(`/api/chats/${encodeURIComponent(state.activeId)}/threads/${encodeURIComponent(e.target.value)}/select`, { method: 'POST' });
     renderThreadDropdown(); renderMessages(true); populateWorldDrawer();
-  };
-  $('btnNewThread').onclick = async () => {
-    if (!state.activeId) return;
-    state.chat = await api(`/api/chats/${encodeURIComponent(state.activeId)}/threads`, { method: 'POST', body: JSON.stringify({}) });
-    renderThreadDropdown(); renderMessages(true);
   };
 
   // Three MiraiMind Pills

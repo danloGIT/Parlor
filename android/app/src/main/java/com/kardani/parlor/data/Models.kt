@@ -1,4 +1,4 @@
-package com.danlogit.parlor.data
+package com.kardani.parlor.data
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -139,10 +139,55 @@ data class ChatMessage(
     val content: String = "",
     val reasoning: String? = null,
     val innerThought: InnerThought? = null,
+    val starred: Boolean = false,
     val swipes: List<String> = emptyList(),
     val swipeIndex: Int = 0,
     val meta: MessageMeta? = null,
     val ts: String? = null,
+)
+
+@Serializable
+data class StoryRecap(
+    val summary: String = "",
+    val beats: List<String> = emptyList(),
+    val hooks: List<String> = emptyList(),
+    val messageCount: Int = 0,
+    val ts: String? = null,
+)
+
+@Serializable
+data class RecapResponse(
+    val ok: Boolean = false,
+    val recap: StoryRecap? = null,
+)
+
+@Serializable
+data class SearchHit(
+    val kind: String = "chat",
+    val threadId: String? = null,
+    val threadTitle: String? = null,
+    val messageId: String? = null,
+    val role: String? = null,
+    val starred: Boolean = false,
+    val id: String? = null,
+    val topic: String? = null,
+    val title: String? = null,
+    val author: String? = null,
+    val snippet: String = "",
+)
+
+@Serializable
+data class SearchResponse(
+    val ok: Boolean = false,
+    val q: String = "",
+    val scope: String = "all",
+    val results: List<SearchHit> = emptyList(),
+)
+
+@Serializable
+data class SsePqWrapper(
+    val event: String = "",
+    val data: kotlinx.serialization.json.JsonElement? = null,
 )
 
 @Serializable
@@ -162,6 +207,7 @@ data class ChatThreadView(
     val messages: List<ChatMessage> = emptyList(),
     val stickyLore: Map<String, Int> = emptyMap(),
     val lastExtractedCount: Int = 0,
+    val recap: StoryRecap? = null,
 )
 
 @Serializable

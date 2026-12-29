@@ -1,4 +1,4 @@
-package com.danlogit.parlor.ui.theme
+package com.kardani.parlor.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme

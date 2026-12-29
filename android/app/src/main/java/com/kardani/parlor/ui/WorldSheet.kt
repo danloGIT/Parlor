@@ -1,4 +1,4 @@
-package com.danlogit.parlor.ui
+package com.kardani.parlor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,8 +18,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.danlogit.parlor.data.SceneState
-import com.danlogit.parlor.ui.theme.ParlorColors
+import com.kardani.parlor.data.SceneState
+import com.kardani.parlor.ui.theme.ParlorColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

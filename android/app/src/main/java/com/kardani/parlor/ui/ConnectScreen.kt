@@ -1,4 +1,4 @@
-package com.danlogit.parlor.ui
+package com.kardani.parlor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,7 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.danlogit.parlor.ui.theme.ParlorColors
+import com.kardani.parlor.ui.theme.ParlorColors
 
 @Composable
 fun ConnectScreen(
@@ -56,7 +56,7 @@ fun ConnectScreen(
                 )
             }
             Text(
-                "Connect to your self-hosted Parlor server",
+                "Connect to your self-hosted Parlor server · Post-Quantum encrypted (ML-KEM-768)",
                 color = ParlorColors.TextSecondary,
                 fontSize = 13.sp,
             )

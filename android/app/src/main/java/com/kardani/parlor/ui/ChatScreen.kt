@@ -1,4 +1,4 @@
-package com.danlogit.parlor.ui
+package com.kardani.parlor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +13,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,8 +27,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.danlogit.parlor.data.ChatMessage
-import com.danlogit.parlor.ui.theme.ParlorColors
+import com.kardani.parlor.data.ChatMessage
+import com.kardani.parlor.ui.theme.ParlorColors
 import kotlinx.coroutines.launch
 
 private data class Beat(val isNarration: Boolean, val text: String)
@@ -72,12 +74,18 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
     val listState = rememberLazyListState()
 
     var composer by remember { mutableStateOf("") }
+    var charSearch by remember { mutableStateOf("") }
+    var activeTag by remember { mutableStateOf("") }
+    var directorOpen by remember { mutableStateOf(false) }
+    var directorNote by remember { mutableStateOf("") }
+    var recapExpanded by remember { mutableStateOf(true) }
     var showWorld by remember { mutableStateOf(false) }
     var showMemory by remember { mutableStateOf(false) }
     var showNsfw by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showCreateChar by remember { mutableStateOf(false) }
-    var showThreadMenu by remember { mutableStateOf(false) }
+    var showThreadsSheet by remember { mutableStateOf(false) }
+    var showSearchSheet by remember { mutableStateOf(false) }
     var showAffinityDialog by remember { mutableStateOf(false) }
     var editingMsg by remember { mutableStateOf<ChatMessage?>(null) }
 
@@ -88,23 +96,58 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
         }
     }
 
+    val allTags = remember(state.characters) {
+        state.characters.flatMap { it.tags }.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(10)
+    }
+    val filteredChars = remember(state.characters, charSearch, activeTag) {
+        val q = charSearch.trim().lowercase()
+        state.characters.filter { c ->
+            (activeTag.isBlank() || c.tags.contains(activeTag)) &&
+                (q.isBlank() || c.name.lowercase().contains(q) || c.tags.any { it.lowercase().contains(q) } || c.lastMessagePreview.lowercase().contains(q))
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = ParlorColors.BgDeep,
                 drawerContentColor = ParlorColors.TextPrimary,
-                modifier = Modifier.width(280.dp),
+                modifier = Modifier.width(290.dp),
             ) {
                 Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(4.dp)) {
-                        Box(Modifier.width(3.dp).height(16.dp).background(ParlorColors.Accent, RoundedCornerShape(2.dp)))
+                        Box(Modifier.width(4.dp).height(18.dp).background(ParlorColors.Accent, RoundedCornerShape(2.dp)))
                         Text("Parlor", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedTextField(
+                        value = charSearch,
+                        onValueChange = { charSearch = it },
+                        placeholder = { Text("Search characters", fontSize = 12.sp) },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        trailingIcon = {
+                            if (charSearch.isNotEmpty()) {
+                                IconButton(onClick = { charSearch = "" }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "Clear", modifier = Modifier.size(14.dp))
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (allTags.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FilterChipPill("All", activeTag.isBlank()) { activeTag = "" }
+                            allTags.forEach { t ->
+                                FilterChipPill(t, activeTag == t) { activeTag = if (activeTag == t) "" else t }
+                            }
+                        }
                     }
                     HorizontalDivider(color = ParlorColors.Hairline)
                     Text("Characters", fontSize = 12.sp, color = ParlorColors.TextMuted, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        itemsIndexed(state.characters, key = { _, c -> c.id }) { _, c ->
+                        itemsIndexed(filteredChars, key = { _, c -> c.id }) { _, c ->
                             val active = c.id == state.activeChar?.id
                             Row(
                                 Modifier
@@ -136,7 +179,7 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
                         scope.launch { drawerState.close() }
                         showSettings = true
                     }
-                    DrawerActionRow(Icons.Outlined.Logout, "Disconnect") {
+                    DrawerActionRow(Icons.AutoMirrored.Outlined.Logout, "Disconnect") {
                         vm.disconnect()
                     }
                 }
@@ -157,50 +200,40 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             state.activeChar?.let { AvatarBox(vm, it.avatarUrl, it.name, 30) }
                             Column {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(state.activeChar?.name ?: "Select character", fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                                    val threads = state.chat?.threads.orEmpty()
-                                    if (threads.isNotEmpty()) {
-                                        Box {
-                                            IconButton(onClick = { showThreadMenu = true }, modifier = Modifier.size(22.dp)) {
-                                                Icon(Icons.Outlined.ArrowDropDown, contentDescription = "Branches", tint = ParlorColors.TextSecondary, modifier = Modifier.size(18.dp))
-                                            }
-                                            DropdownMenu(expanded = showThreadMenu, onDismissRequest = { showThreadMenu = false }) {
-                                                threads.forEach { t ->
-                                                    DropdownMenuItem(
-                                                        text = { Text("${t.title} (${t.messageCount})") },
-                                                        onClick = { vm.switchThread(t.id); showThreadMenu = false },
-                                                    )
-                                                }
-                                            }
-                                        }
+                                Text(state.activeChar?.name ?: "Select character", fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        if (state.status?.llmOnline == true) {
+                                            "${(state.status.model ?: "Model").substringAfterLast('/').removeSuffix(".gguf").take(14)} · ${state.settings.contextLimit / 1024}k"
+                                        } else "Connecting",
+                                        fontSize = 11.sp,
+                                        color = if (state.status?.llmOnline == true) ParlorColors.TextMuted else ParlorColors.Err,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                    if (state.pqActive) {
+                                        Text("PQ", fontSize = 10.sp, color = ParlorColors.Ok, fontFamily = FontFamily.Monospace)
                                     }
                                 }
-                                Text(
-                                    if (state.status?.llmOnline == true) {
-                                        "${(state.status.model ?: "Model").substringAfterLast('/').removeSuffix(".gguf").take(20)} · ${state.settings.contextLimit / 1024}k"
-                                    } else "Connecting",
-                                    fontSize = 11.sp,
-                                    color = if (state.status?.llmOnline == true) ParlorColors.TextMuted else ParlorColors.Err,
-                                    fontFamily = FontFamily.Monospace,
-                                )
                             }
                         }
                     },
                     actions = {
+                        IconButton(onClick = { showSearchSheet = true }) {
+                            Icon(Icons.Outlined.Search, contentDescription = "Search")
+                        }
                         Surface(
                             color = ParlorColors.Surface,
                             shape = RoundedCornerShape(999.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, ParlorColors.Hairline),
                             modifier = Modifier.clickable { showAffinityDialog = true },
                         ) {
-                            Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, tint = ParlorColors.Accent, modifier = Modifier.size(13.dp))
                                 Text("${state.memory.affinity.score}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = ParlorColors.TextPrimary)
                             }
                         }
-                        IconButton(onClick = { vm.newThread() }) {
-                            Icon(Icons.Outlined.Add, contentDescription = "New branch")
+                        IconButton(onClick = { showThreadsSheet = true }) {
+                            Icon(Icons.Outlined.AccountTree, contentDescription = "Chats and branches")
                         }
                     },
                 )
@@ -245,6 +278,32 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
                         }
                     }
 
+                    val recap = state.chat?.recap
+                    if (recap != null && recap.summary.isNotBlank()) {
+                        item(key = "recap") {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(ParlorColors.Surface, RoundedCornerShape(10.dp))
+                                    .border(1.dp, ParlorColors.ThoughtBorder, RoundedCornerShape(10.dp))
+                                    .clickable { recapExpanded = !recapExpanded }
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Story recap", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ParlorColors.Accent)
+                                    Text(if (recapExpanded) "Hide" else "Show", fontSize = 11.sp, color = ParlorColors.TextMuted)
+                                }
+                                if (recapExpanded) {
+                                    Text(recap.summary, fontSize = 12.sp, color = ParlorColors.TextSecondary)
+                                    recap.beats.forEach { b ->
+                                        Text("• $b", fontSize = 12.sp, color = ParlorColors.TextSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     itemsIndexed(messages, key = { _, m -> m.id }) { idx, msg ->
                         val isLast = idx == messages.lastIndex
                         if (msg.role == "assistant") {
@@ -259,6 +318,7 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
                             UserTurn(
                                 state = state,
                                 msg = msg,
+                                onStar = { vm.toggleStar(msg.id, !msg.starred) },
                                 onFork = { vm.forkMessage(msg.id) },
                                 onEdit = { editingMsg = msg },
                                 onDelete = { vm.deleteMessage(msg.id) },
@@ -292,7 +352,44 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
                     }
                 }
 
-                // 4 Action Pills
+                // One-Turn Scene Director
+                if (directorOpen) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(ParlorColors.Surface)
+                            .border(1.dp, ParlorColors.Hairline)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                "Twist" to "Introduce an unexpected twist or interruption right now.",
+                                "Time skip" to "Time skip slightly forward to the next quiet beat or setting.",
+                                "Tension" to "Raise emotional tension and unspoken stakes in this reply.",
+                                "Quiet beat" to "Slow down the pace and focus on sensory detail.",
+                            ).forEach { (lbl, dir) ->
+                                FilterChipPill(lbl, directorNote == dir) { directorNote = dir }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = directorNote,
+                            onValueChange = { directorNote = it },
+                            placeholder = { Text("One-turn direction", fontSize = 12.sp) },
+                            singleLine = true,
+                            trailingIcon = {
+                                if (directorNote.isNotEmpty()) {
+                                    IconButton(onClick = { directorNote = ""; directorOpen = false }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "Clear", modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                // 5 Action Pills
                 HorizontalDivider(color = ParlorColors.Hairline)
                 Row(
                     Modifier
@@ -305,7 +402,8 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
                         if (!state.busyThought) vm.generateInnerThought()
                     }
                     ActionPill(Icons.Outlined.Public, "World", showWorld) { showWorld = true }
-                    ActionPill(Icons.Outlined.MenuBook, "Memories", showMemory) { showMemory = true }
+                    ActionPill(Icons.AutoMirrored.Outlined.MenuBook, "Memories", showMemory) { showMemory = true }
+                    ActionPill(Icons.Outlined.Explore, "Direct", directorOpen || directorNote.isNotBlank()) { directorOpen = !directorOpen }
                     val nsfwLabel = if (!state.settings.nsfwEnabled) "NSFW · Off" else "NSFW · ${state.settings.nsfwLevel.replaceFirstChar { it.uppercase() }}"
                     ActionPill(Icons.Outlined.LocalFireDepartment, nsfwLabel, state.settings.nsfwEnabled) { showNsfw = true }
                 }
@@ -341,7 +439,14 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
                             .background(ParlorColors.TextPrimary, RoundedCornerShape(8.dp))
                             .clickable {
                                 if (state.streaming) vm.stopStream()
-                                else if (composer.isNotBlank()) { val t = composer; composer = ""; vm.sendTurn("send", t) }
+                                else if (composer.isNotBlank()) {
+                                    val t = composer
+                                    val d = directorNote
+                                    composer = ""
+                                    directorNote = ""
+                                    directorOpen = false
+                                    vm.sendTurn("send", t, d)
+                                }
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -368,6 +473,22 @@ fun ChatScreen(vm: ParlorViewModel, state: ParlorUiState) {
     if (showMemory) MemorySheet(vm, state) { showMemory = false }
     if (showNsfw) NsfwSheet(vm, state) { showNsfw = false }
     if (showSettings) SettingsSheet(vm, state) { showSettings = false }
+    if (showThreadsSheet) ThreadsSheet(vm, state) { showThreadsSheet = false }
+    if (showSearchSheet) {
+        SearchSheet(vm, state, onDismiss = { showSearchSheet = false }) { hit ->
+            showSearchSheet = false
+            when (hit.kind) {
+                "chat" -> {
+                    val tid = hit.threadId
+                    if (tid != null && tid != state.chat?.activeThreadId) vm.switchThread(tid)
+                    val idx = state.chat?.messages?.indexOfFirst { it.id == hit.messageId } ?: -1
+                    if (idx >= 0) scope.launch { listState.animateScrollToItem(idx + 1) }
+                }
+                "memory", "lore" -> showMemory = true
+                else -> showWorld = true
+            }
+        }
+    }
 
     if (showCreateChar) {
         CreateCharacterDialog(
@@ -511,6 +632,7 @@ private fun AssistantTurn(
                     SmallAction("›") { if (msg.swipeIndex < msg.swipes.lastIndex) vm.swipe(msg.id, msg.swipeIndex + 1) }
                 }
                 if (isLast) SmallAction("Regenerate") { vm.sendTurn("regenerate") }
+                SmallAction(if (msg.starred) "Starred" else "Star") { vm.toggleStar(msg.id, !msg.starred) }
                 SmallAction("Fork") { vm.forkMessage(msg.id) }
                 SmallAction("Edit", onEdit)
                 SmallAction("Delete") { vm.deleteMessage(msg.id) }
@@ -537,6 +659,7 @@ private fun AssistantTurn(
 private fun UserTurn(
     state: ParlorUiState,
     msg: ChatMessage,
+    onStar: () -> Unit,
     onFork: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -551,10 +674,153 @@ private fun UserTurn(
         ) {
             Text(resolve(msg.content, state), fontSize = 14.sp, lineHeight = 21.sp, color = ParlorColors.TextPrimary)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallAction(if (msg.starred) "Starred" else "Star", onStar)
             SmallAction("Fork", onFork)
             SmallAction("Edit", onEdit)
             SmallAction("Delete", onDelete)
+        }
+    }
+}
+
+@Composable
+private fun FilterChipPill(label: String, active: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .height(26.dp)
+            .background(if (active) ParlorColors.Raised else ParlorColors.Surface, RoundedCornerShape(6.dp))
+            .border(1.dp, if (active) ParlorColors.AccentRule else ParlorColors.Hairline, RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = 11.sp, color = if (active) ParlorColors.TextPrimary else ParlorColors.TextMuted)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ThreadsSheet(vm: ParlorViewModel, state: ParlorUiState, onDismiss: () -> Unit) {
+    var newTitle by remember { mutableStateOf("") }
+    var renameTarget by remember { mutableStateOf<com.kardani.parlor.data.ThreadSummary?>(null) }
+    val threads = state.chat?.threads.orEmpty()
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = ParlorColors.BgDeep, contentColor = ParlorColors.TextPrimary) {
+        Column(Modifier.fillMaxWidth().padding(16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Chats and branches", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(newTitle, { newTitle = it }, placeholder = { Text("New chat title (optional)", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.weight(1f))
+                Button(
+                    onClick = { vm.newThread(newTitle); newTitle = "" },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ParlorColors.TextPrimary, contentColor = ParlorColors.Bg),
+                ) { Text("New chat", fontSize = 12.sp) }
+            }
+            threads.forEach { t ->
+                val active = t.id == state.chat?.activeThreadId
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(if (active) ParlorColors.Raised else ParlorColors.Surface, RoundedCornerShape(10.dp))
+                        .border(1.dp, if (active) ParlorColors.AccentRule else ParlorColors.Hairline, RoundedCornerShape(10.dp))
+                        .clickable { vm.switchThread(t.id) }
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t.title, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("${t.messageCount} msgs${if (active) " · Active" else ""}", fontSize = 11.sp, color = ParlorColors.TextMuted, fontFamily = FontFamily.Monospace)
+                    }
+                    Row {
+                        SmallAction("Rename") { renameTarget = t }
+                        if (threads.size > 1) {
+                            Text("Delete", fontSize = 12.sp, color = ParlorColors.Err, modifier = Modifier.clickable { vm.deleteThread(t.id) }.padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { vm.generateRecap() }, enabled = !state.busyRecap, shape = RoundedCornerShape(8.dp)) {
+                    Text(if (state.busyRecap) "Summarizing..." else "Story recap", fontSize = 12.sp)
+                }
+                TextButton(onClick = { vm.resetChat() }) {
+                    Text("Reset current", fontSize = 12.sp, color = ParlorColors.Err)
+                }
+            }
+        }
+    }
+
+    renameTarget?.let { target ->
+        var draft by remember(target.id) { mutableStateOf(target.title) }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            containerColor = ParlorColors.Surface,
+            title = { Text("Rename chat") },
+            text = { OutlinedTextField(draft, { draft = it }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = { if (draft.isNotBlank()) vm.renameThread(target.id, draft); renameTarget = null }) { Text("Save", color = ParlorColors.Accent) }
+            },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchSheet(
+    vm: ParlorViewModel,
+    state: ParlorUiState,
+    onDismiss: () -> Unit,
+    onSelect: (com.kardani.parlor.data.SearchHit) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var scope by remember { mutableStateOf("all") }
+    val scopes = listOf("all" to "All", "chat" to "Chat", "starred" to "Starred", "memories" to "Memories", "world" to "World")
+
+    LaunchedEffect(query, scope) {
+        vm.runGlobalSearch(query, scope)
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = ParlorColors.BgDeep, contentColor = ParlorColors.TextPrimary) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Search", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                scopes.forEach { (id, label) -> FilterChipPill(label, scope == id) { scope = id } }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search messages, memories, lore, or posts", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(state.globalSearchHits) { _, hit ->
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(ParlorColors.Surface, RoundedCornerShape(10.dp))
+                            .border(1.dp, ParlorColors.Hairline, RoundedCornerShape(10.dp))
+                            .clickable { onSelect(hit) }
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            when (hit.kind) {
+                                "chat" -> "${hit.threadTitle} · ${hit.role}"
+                                "memory" -> "Memory · ${hit.topic}"
+                                "lore" -> "Lore · ${hit.title}"
+                                "world_post" -> "Post · ${hit.author}"
+                                else -> "Text · ${hit.author}"
+                            },
+                            fontSize = 11.sp,
+                            color = ParlorColors.Accent,
+                        )
+                        Text(hit.snippet, fontSize = 12.sp, color = ParlorColors.TextSecondary, maxLines = 3)
+                    }
+                }
+            }
         }
     }
 }

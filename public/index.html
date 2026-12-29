@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Parlor</title>
   <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/icon-192.png" type="image/png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="stylesheet" href="/app.css" />
@@ -17,7 +18,7 @@
   <section id="loginView" class="login-view" hidden>
     <form id="loginForm" class="login-card" autocomplete="off">
       <div class="brand-lockup">
-        <span class="brand-rule" aria-hidden="true"></span>
+        <img src="/logo.svg" class="brand-logo brand-logo-lg" alt="Parlor" />
         <span class="brand-name">Parlor</span>
       </div>
       <p class="login-sub">Private local roleplay client</p>
@@ -38,7 +39,7 @@
     <aside id="sidebar" class="sidebar" aria-label="Characters">
       <div class="sidebar-top">
         <div class="brand-lockup">
-          <span class="brand-rule" aria-hidden="true"></span>
+          <img src="/logo.svg" class="brand-logo" alt="Parlor" />
           <span class="brand-name">Parlor</span>
         </div>
         <button id="btnCloseSidebar" class="icon-btn mobile-only" type="button" aria-label="Close sidebar">
@@ -48,8 +49,11 @@
 
       <div class="sidebar-search">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="charSearch" type="text" placeholder="Search" aria-label="Search characters" />
+        <input id="charSearch" type="text" placeholder="Search characters" aria-label="Search characters" />
+        <button id="btnClearCharSearch" class="search-clear" type="button" aria-label="Clear search" hidden>×</button>
+        <kbd id="charSearchHint" class="kbd-hint">/</kbd>
       </div>
+      <div id="charTagBar" class="tag-filter-bar" hidden></div>
 
       <div class="sidebar-label">Characters</div>
       <nav id="charList" class="char-list"></nav>
@@ -92,13 +96,20 @@
           </div>
         </div>
         <div class="topbar-actions">
+          <button id="btnPqBadge" class="pq-pill desktop-only" type="button" title="Post-Quantum encrypted">
+            <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span id="pqBadgeText" class="mono">PQ</span>
+          </button>
+          <button id="btnOpenSearch" class="icon-btn" type="button" title="Search (Ctrl+K)" aria-label="Search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          </button>
           <button id="btnAffinity" class="affinity-pill" type="button" title="Relationship">
             <svg viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
             <span id="affScoreText" class="mono">20</span>
             <span id="affStageText" class="aff-stage desktop-only">Guarded</span>
           </button>
-          <button id="btnNewThread" class="icon-btn" type="button" title="New branch" aria-label="New branch">
-            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <button id="btnOpenThreads" class="icon-btn" type="button" title="Chats and branches" aria-label="Chats and branches">
+            <svg viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
           </button>
           <button id="btnCharDrawer" class="icon-btn" type="button" title="Edit character" aria-label="Edit character">
             <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
@@ -154,10 +165,24 @@
           </div>
         </div>
 
+        <!-- One-Turn Scene Director Bar -->
+        <div id="directorBar" class="director-bar" hidden>
+          <div class="director-chips">
+            <button type="button" class="dir-chip" data-dir="Introduce an unexpected twist or interruption right now.">Twist</button>
+            <button type="button" class="dir-chip" data-dir="Time skip slightly forward to the next quiet beat or setting.">Time skip</button>
+            <button type="button" class="dir-chip" data-dir="Raise emotional tension and unspoken stakes in this reply.">Tension</button>
+            <button type="button" class="dir-chip" data-dir="Slow down the pace and focus on sensory detail and atmosphere.">Quiet beat</button>
+          </div>
+          <div class="director-input-row">
+            <input id="directorInput" type="text" placeholder="One-turn direction (clears after send)" />
+            <button id="btnClearDirector" class="btn btn-ghost btn-sm" type="button">Clear</button>
+          </div>
+        </div>
+
         <!-- Reply Idea Chips -->
         <div id="suggestionBar" class="suggestion-bar" hidden></div>
 
-        <!-- Three MiraiMind Action Pills + NSFW Control -->
+        <!-- Scene Action Pills -->
         <div class="action-pills" role="toolbar" aria-label="Scene actions">
           <button id="pillThought" class="pill-btn" type="button">
             <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -170,6 +195,10 @@
           <button id="pillMemories" class="pill-btn" type="button">
             <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             <span>Memories</span>
+          </button>
+          <button id="pillDirector" class="pill-btn" type="button">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span>Direct</span>
           </button>
           <button id="pillNsfw" class="pill-btn" type="button" aria-haspopup="dialog" aria-expanded="false">
             <svg viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
@@ -533,6 +562,56 @@
     </div>
   </div>
 
+  <!-- Chats & Branches Manager Modal -->
+  <div id="threadsModal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="threadsTitle">
+      <div class="modal-head">
+        <h2 id="threadsTitle">Chats and branches</h2>
+        <button class="icon-btn" data-close-modal type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="new-chat-row">
+          <input id="newThreadTitle" type="text" placeholder="New chat title (optional)" />
+          <button id="btnCreateChat" class="btn btn-primary btn-sm" type="button">New chat</button>
+        </div>
+        <div id="threadsList" class="threads-list"></div>
+        <div class="threads-tools">
+          <button id="btnGenRecap" class="btn btn-secondary btn-sm" type="button">Story recap</button>
+          <button id="btnExportMd" class="btn btn-secondary btn-sm" type="button">Export .md</button>
+          <button id="btnResetThread" class="btn btn-danger-ghost btn-sm" type="button">Reset current</button>
+        </div>
+        <p id="threadsStatus" class="hint-text"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global / In-Chat Search Modal (Ctrl+K) -->
+  <div id="searchModal" class="modal-backdrop" hidden>
+    <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="searchTitle">
+      <div class="modal-head">
+        <h2 id="searchTitle">Search</h2>
+        <button class="icon-btn" data-close-modal type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="tab-bar">
+        <button class="tab active" data-srchscope="all" type="button">All</button>
+        <button class="tab" data-srchscope="chat" type="button">Chat</button>
+        <button class="tab" data-srchscope="starred" type="button">Starred</button>
+        <button class="tab" data-srchscope="memories" type="button">Memories</button>
+        <button class="tab" data-srchscope="world" type="button">World</button>
+      </div>
+      <div class="modal-body">
+        <input id="globalSearchInput" type="text" placeholder="Search messages, memories, lore, or world posts" />
+        <p id="globalSearchMeta" class="hint-text mono"></p>
+        <div id="globalSearchResults" class="search-results"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/pq-crypto.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

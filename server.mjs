@@ -139,18 +139,82 @@ function safeId(input) {
   return clean || 'item';
 }
 
+// ---------- Post-Quantum Hybrid Transport (X25519 + ML-KEM-768 + HKDF-SHA-256 + AES-256-GCM) ----------
+const PQ_SUITE = 'X25519-MLKEM768-HKDF-SHA256-AES256GCM';
+const PQ_REQUIRE = String(ENV.PARLOR_REQUIRE_PQ || '').toLowerCase() === 'true';
+const X25519_SPKI_PREFIX = Buffer.from('302a300506032b656e032100', 'hex');
+const PQ_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const pqMlKemKeys = (() => {
+  try {
+    const kp = crypto.generateKeyPairSync('ml-kem-768');
+    const spki = kp.publicKey.export({ type: 'spki', format: 'der' });
+    return { kp, spki, rawPub: spki.subarray(spki.length - 1184), native: true };
+  } catch (err) {
+    console.warn('[Parlor] Native ML-KEM-768 unavailable in this Node runtime:', err.message);
+    return null;
+  }
+})();
+const pqX25519Keys = (() => {
+  const kp = crypto.generateKeyPairSync('x25519');
+  const spki = kp.publicKey.export({ type: 'spki', format: 'der' });
+  return { kp, spki, rawPub: spki.subarray(spki.length - 32) };
+})();
+const pqKeyId = crypto.randomBytes(8).toString('hex');
+const pqSessions = new Map();
+
+function prunePqSessions() {
+  const now = Date.now();
+  for (const [sid, s] of pqSessions) {
+    if (now - s.createdAt > PQ_SESSION_TTL_MS) pqSessions.delete(sid);
+  }
+  while (pqSessions.size > 500) {
+    const oldest = pqSessions.keys().next().value;
+    pqSessions.delete(oldest);
+  }
+}
+
+function pqEncrypt(key, plaintextBuf, aadStr) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  if (aadStr) cipher.setAAD(Buffer.from(aadStr, 'utf8'));
+  const ct = Buffer.concat([cipher.update(plaintextBuf), cipher.final(), cipher.getAuthTag()]);
+  return { pq: 1, iv: iv.toString('base64'), ct: ct.toString('base64') };
+}
+
+function pqDecrypt(key, env, aadStr) {
+  if (!env || env.pq !== 1 || !env.iv || !env.ct) throw new Error('Invalid PQ envelope');
+  const iv = Buffer.from(env.iv, 'base64');
+  const ctWithTag = Buffer.from(env.ct, 'base64');
+  if (iv.length !== 12 || ctWithTag.length < 16) throw new Error('Malformed PQ ciphertext');
+  const ct = ctWithTag.subarray(0, ctWithTag.length - 16);
+  const tag = ctWithTag.subarray(ctWithTag.length - 16);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  if (aadStr) decipher.setAAD(Buffer.from(aadStr, 'utf8'));
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ct), decipher.final()]);
+}
+
 function sendJson(res, status, obj, extraHeaders = {}) {
-  const body = JSON.stringify(obj);
-  res.writeHead(status, {
+  const pqCtx = res.__pq;
+  let body;
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
     ...extraHeaders,
-  });
+  };
+  if (pqCtx && !extraHeaders['X-Parlor-PQ-Plain']) {
+    const env = pqEncrypt(pqCtx.session.key, Buffer.from(JSON.stringify(obj), 'utf8'), `res|${status}|${pqCtx.path}`);
+    body = JSON.stringify(env);
+    headers['X-Parlor-PQ-Encrypted'] = '1';
+  } else {
+    body = JSON.stringify(obj);
+  }
+  headers['Content-Length'] = Buffer.byteLength(body);
+  res.writeHead(status, headers);
   res.end(body);
 }
 
-function readBody(req, maxBytes = 25 * 1024 * 1024) {
+function readRawBody(req, maxBytes = 25 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -162,6 +226,19 @@ function readBody(req, maxBytes = 25 * 1024 * 1024) {
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+}
+
+async function readBody(req, maxBytes = 25 * 1024 * 1024) {
+  const raw = await readRawBody(req, maxBytes);
+  const pqCtx = req.__pq;
+  if (!pqCtx || !raw) return raw;
+  const env = JSON.parse(raw);
+  if (env && env.pq === 1) {
+    const pt = pqDecrypt(pqCtx.session.key, env, `req|${req.method}|${pqCtx.path}`);
+    return pt.toString('utf8');
+  }
+  if (PQ_REQUIRE) throw new Error('Unencrypted payload rejected (PQ required)');
+  return raw;
 }
 
 function readJson(filePath, fallback = null) {
@@ -562,6 +639,7 @@ function threadView(doc, thread) {
     messages: thread.messages,
     stickyLore: thread.stickyLore || {},
     lastExtractedCount: thread.lastExtractedCount || 0,
+    recap: thread.recap || null,
     updatedAt: thread.updatedAt,
   };
 }
@@ -740,7 +818,7 @@ async function callLlmJson(messages, opts = {}) {
 }
 
 // ---------- 4-Layer Cache-Friendly Prompt Builder (supports dryRun inspection) ----------
-async function buildPromptPayload(charObj, thread, settings, dryRun = false) {
+async function buildPromptPayload(charObj, thread, settings, dryRun = false, directorNote = '') {
   const userName = settings.userName || 'You';
   const charName = charObj.name;
   const resolve = (t) => applyPlaceholders(t, charName, userName);
@@ -834,6 +912,9 @@ async function buildPromptPayload(charObj, thread, settings, dryRun = false) {
   if (recalled.length) tailLines.push(`[Recalled Memories]\n${recalled.map((r) => `- (${r.topic}${r.pinned ? ', pinned' : ''}) ${r.fact}`).join('\n')}`);
   const nsfwDirective = buildNsfwDirective(settings, resolve);
   tailLines.push(nsfwDirective);
+  if (directorNote && String(directorNote).trim()) {
+    tailLines.push(`[Scene Direction for Next Reply]\n${resolve(String(directorNote).trim().slice(0, 300))}`);
+  }
   if (settings.authorsNote) tailLines.push(`[Author's Note]\n${resolve(settings.authorsNote)}`);
   if (charObj.post_history_instructions) tailLines.push(resolve(charObj.post_history_instructions));
   const tailNote = tailLines.join('\n\n');
@@ -1048,7 +1129,64 @@ const server = http.createServer(async (req, res) => {
     const isRead = req.method === 'GET' || req.method === 'HEAD';
     if (isRead && p === '/health') {
       if (req.method === 'HEAD') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(); }
-      return sendJson(res, 200, { ok: true });
+      return sendJson(res, 200, { ok: true, pq: Boolean(pqMlKemKeys) });
+    }
+
+    // Post-Quantum Hybrid Key Exchange (public, before auth)
+    if (req.method === 'GET' && p === '/api/pq/pubkey') {
+      if (!pqMlKemKeys) return sendJson(res, 503, { error: 'ML-KEM-768 unavailable on server runtime' }, { 'X-Parlor-PQ-Plain': '1' });
+      return sendJson(res, 200, {
+        suite: PQ_SUITE,
+        keyId: pqKeyId,
+        mlkem768Pub: pqMlKemKeys.rawPub.toString('base64'),
+        mlkem768Spki: pqMlKemKeys.spki.toString('base64'),
+        x25519Pub: pqX25519Keys.rawPub.toString('base64'),
+        x25519Spki: pqX25519Keys.spki.toString('base64'),
+        nativeMlkem: true,
+        required: PQ_REQUIRE,
+      }, { 'X-Parlor-PQ-Plain': '1' });
+    }
+
+    if (req.method === 'POST' && p === '/api/pq/handshake') {
+      if (!pqMlKemKeys) return sendJson(res, 503, { error: 'ML-KEM-768 unavailable on server runtime' }, { 'X-Parlor-PQ-Plain': '1' });
+      prunePqSessions();
+      const body = JSON.parse(await readRawBody(req) || '{}');
+      if (body.keyId !== pqKeyId) return sendJson(res, 409, { error: 'PQ key rotated, retry' }, { 'X-Parlor-PQ-Plain': '1' });
+      const mode = body.mode === 'hybrid' ? 'hybrid' : 'mlkem768';
+      const ctBuf = Buffer.from(String(body.mlkemCt || ''), 'base64');
+      const salt = Buffer.from(String(body.salt || ''), 'base64');
+      if (ctBuf.length !== 1088 || salt.length < 8) return sendJson(res, 400, { error: 'Invalid PQ handshake payload' }, { 'X-Parlor-PQ-Plain': '1' });
+      const ssPq = crypto.decapsulate(pqMlKemKeys.kp.privateKey, ctBuf);
+      let ikm = ssPq;
+      if (mode === 'hybrid') {
+        const peerRaw = Buffer.from(String(body.x25519Pub || ''), 'base64');
+        if (peerRaw.length !== 32) return sendJson(res, 400, { error: 'Invalid X25519 peer key' }, { 'X-Parlor-PQ-Plain': '1' });
+        const peerPub = crypto.createPublicKey({ key: Buffer.concat([X25519_SPKI_PREFIX, peerRaw]), format: 'der', type: 'spki' });
+        const ssClassic = crypto.diffieHellman({ privateKey: pqX25519Keys.kp.privateKey, publicKey: peerPub });
+        ikm = Buffer.concat([ssPq, ssClassic]);
+      }
+      const info = Buffer.from(`parlor-pq-v1|${mode}|${pqKeyId}`, 'utf8');
+      const sessionKey = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, info, 32));
+      const sessionId = crypto.randomBytes(18).toString('base64url');
+      pqSessions.set(sessionId, { key: sessionKey, mode, suite: mode === 'hybrid' ? PQ_SUITE : 'MLKEM768-HKDF-SHA256-AES256GCM', createdAt: Date.now() });
+      const verify = pqEncrypt(sessionKey, Buffer.from('parlor-pq-ok', 'utf8'), `verify|${sessionId}`);
+      return sendJson(res, 200, { ok: true, sessionId, mode, suite: mode === 'hybrid' ? PQ_SUITE : 'MLKEM768-HKDF-SHA256-AES256GCM', verify }, { 'X-Parlor-PQ-Plain': '1' });
+    }
+
+    // Bind PQ session transparently for all other /api/* requests
+    const pqSid = req.headers['x-parlor-pq'];
+    if (p.startsWith('/api/') && !p.startsWith('/api/pq/')) {
+      if (pqSid) {
+        const sess = pqSessions.get(String(pqSid));
+        if (!sess || Date.now() - sess.createdAt > PQ_SESSION_TTL_MS) {
+          if (sess) pqSessions.delete(String(pqSid));
+          return sendJson(res, 440, { error: 'PQ session expired', pqExpired: true }, { 'X-Parlor-PQ-Plain': '1' });
+        }
+        req.__pq = { session: sess, path: p };
+        res.__pq = { session: sess, path: p };
+      } else if (PQ_REQUIRE) {
+        return sendJson(res, 426, { error: 'Post-Quantum encryption required' }, { 'X-Parlor-PQ-Plain': '1' });
+      }
     }
 
     // Auth
@@ -1112,7 +1250,7 @@ const server = http.createServer(async (req, res) => {
           embedOnline = r.ok;
         } catch {}
       }
-      return sendJson(res, 200, { llmOnline: llm.online, model: llm.model, llmBase: llm.base, embedBase, embedOnline, contextLimit: settings.context_limit });
+      return sendJson(res, 200, { llmOnline: llm.online, model: llm.model, llmBase: llm.base, embedBase, embedOnline, contextLimit: settings.context_limit, pqNative: Boolean(pqMlKemKeys), pqSuite: PQ_SUITE, pqRequired: PQ_REQUIRE });
     }
 
     // Settings
@@ -1269,7 +1407,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'POST') {
         const body = JSON.parse(await readBody(req) || '{}');
-        const t = makeNewThread(c, String(body.title || `Branch ${doc.threads.length + 1}`).trim());
+        const label = String(body.title || `Chat ${doc.threads.length + 1}`).trim().slice(0, 60);
+        const t = body.blank ? makeNewThread(c, label, []) : makeNewThread(c, label);
         doc.threads.push(t);
         doc.activeThreadId = t.id;
         saveChatDoc(doc);
@@ -1292,6 +1431,22 @@ const server = http.createServer(async (req, res) => {
     }
 
     const threadDelMatch = p.match(/^\/api\/chats\/([^/]+)\/threads\/([^/]+)$/);
+    if (threadDelMatch && req.method === 'PUT') {
+      const cid = safeId(decodeURIComponent(threadDelMatch[1]));
+      const tid = decodeURIComponent(threadDelMatch[2]);
+      const c = readJson(path.join(CHARS_DIR, `${cid}.json`), null);
+      if (!c) return sendJson(res, 404, { error: 'Character not found' });
+      const body = JSON.parse(await readBody(req) || '{}');
+      const doc = loadChatDoc(c);
+      const t = doc.threads.find((x) => x.id === tid);
+      if (!t) return sendJson(res, 404, { error: 'Thread not found' });
+      const nextTitle = String(body.title || '').trim().slice(0, 60);
+      if (!nextTitle) return sendJson(res, 400, { error: 'Title required' });
+      t.title = nextTitle;
+      t.updatedAt = new Date().toISOString();
+      saveChatDoc(doc);
+      return sendJson(res, 200, threadView(doc, getActiveThread(doc)));
+    }
     if (threadDelMatch && req.method === 'DELETE') {
       const cid = safeId(decodeURIComponent(threadDelMatch[1]));
       const tid = decodeURIComponent(threadDelMatch[2]);
@@ -1303,6 +1458,127 @@ const server = http.createServer(async (req, res) => {
       if (doc.activeThreadId === tid) doc.activeThreadId = doc.threads[0].id;
       saveChatDoc(doc);
       return sendJson(res, 200, threadView(doc, getActiveThread(doc)));
+    }
+
+    // Story Recap ("Previously on...")
+    const recapMatch = p.match(/^\/api\/chats\/([^/]+)\/recap$/);
+    if (recapMatch && req.method === 'POST') {
+      const cid = safeId(decodeURIComponent(recapMatch[1]));
+      const c = readJson(path.join(CHARS_DIR, `${cid}.json`), null);
+      if (!c) return sendJson(res, 404, { error: 'Character not found' });
+      const doc = loadChatDoc(c);
+      const cur = getActiveThread(doc);
+      const settings = getSettings();
+      const transcript = cur.messages.slice(-24).map((m) => `${m.role === 'user' ? settings.userName : c.name}: ${stripThoughts(m.content)}`).join('\n\n');
+      const { content } = await callLlmJson([
+        { role: 'system', content: `Summarize this roleplay thread so the user can pick up seamlessly. Output ONLY raw JSON:\n{"summary":"2-3 crisp sentences","beats":["key event 1","key event 2","key event 3"],"hooks":["open thread or unresolved tension"]}` },
+        { role: 'user', content: `Character: ${c.name}\nBranch: ${cur.title}\n\nTranscript:\n${transcript}` },
+      ], { temperature: 0.3, max_tokens: 500 });
+      let parsed;
+      try { parsed = extractJsonObject(content || '{}'); } catch { parsed = { summary: stripThoughts(content).slice(0, 320), beats: [], hooks: [] }; }
+      cur.recap = {
+        summary: String(parsed.summary || '').trim(),
+        beats: (Array.isArray(parsed.beats) ? parsed.beats : []).map((x) => String(x || '').trim()).filter(Boolean).slice(0, 5),
+        hooks: (Array.isArray(parsed.hooks) ? parsed.hooks : []).map((x) => String(x || '').trim()).filter(Boolean).slice(0, 4),
+        messageCount: cur.messages.length,
+        ts: new Date().toISOString(),
+      };
+      saveChatDoc(doc);
+      return sendJson(res, 200, { ok: true, recap: cur.recap });
+    }
+
+    // Export current chat transcript as Markdown
+    const expMdMatch = p.match(/^\/api\/chats\/([^/]+)\/export-md$/);
+    if (expMdMatch && req.method === 'GET') {
+      const cid = safeId(decodeURIComponent(expMdMatch[1]));
+      const c = readJson(path.join(CHARS_DIR, `${cid}.json`), null);
+      if (!c) return sendJson(res, 404, { error: 'Character not found' });
+      const doc = loadChatDoc(c);
+      const cur = getActiveThread(doc);
+      const settings = getSettings();
+      const lines = [`# ${c.name} — ${cur.title}`, `Exported: ${new Date().toISOString()}`, ''];
+      for (const m of cur.messages) {
+        const who = m.role === 'user' ? (settings.userName || 'You') : c.name;
+        lines.push(`## ${who}${m.starred ? ' (Starred)' : ''}`, '', applyPlaceholders(stripThoughts(m.content), c.name, settings.userName || 'You'), '');
+        if (m.innerThought?.thought) {
+          lines.push(`> *Inner thought (${m.innerThought.feeling || ''}):* ${m.innerThought.thought}`, '');
+        }
+      }
+      const md = lines.join('\n');
+      if (res.__pq) {
+        return sendJson(res, 200, { filename: `${cid}-${safeId(cur.title)}.md`, markdown: md });
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/markdown; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${cid}-${safeId(cur.title)}.md"`,
+        'Cache-Control': 'no-store',
+      });
+      return res.end(md);
+    }
+
+    // Unified Search across chat branches, starred, memories, lorebook, and world phone
+    const searchMatch = p.match(/^\/api\/search\/([^/]+)$/);
+    if (searchMatch && req.method === 'GET') {
+      const cid = safeId(decodeURIComponent(searchMatch[1]));
+      const c = readJson(path.join(CHARS_DIR, `${cid}.json`), null);
+      if (!c) return sendJson(res, 404, { error: 'Character not found' });
+      const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+      const scope = String(url.searchParams.get('scope') || 'all').toLowerCase();
+      const results = [];
+      const doc = loadChatDoc(c);
+      if (scope === 'all' || scope === 'chat' || scope === 'starred') {
+        for (const t of doc.threads) {
+          for (const m of t.messages) {
+            if (scope === 'starred' && !m.starred) continue;
+            const clean = stripThoughts(m.content);
+            const hay = clean.toLowerCase();
+            if (!q && scope !== 'starred') continue;
+            if (q && !hay.includes(q)) continue;
+            const idx = q ? hay.indexOf(q) : 0;
+            const start = Math.max(0, idx - 50);
+            const snippet = clean.slice(start, start + 140).replace(/\s+/g, ' ');
+            results.push({
+              kind: 'chat',
+              threadId: t.id,
+              threadTitle: t.title,
+              messageId: m.id,
+              role: m.role,
+              starred: Boolean(m.starred),
+              snippet: (start > 0 ? '…' : '') + snippet + (start + 140 < clean.length ? '…' : ''),
+            });
+            if (results.length >= 40) break;
+          }
+          if (results.length >= 40) break;
+        }
+      }
+      if ((scope === 'all' || scope === 'memories') && q) {
+        const mem = getMemoryStore(cid);
+        for (const m of mem.memories || []) {
+          if (`${m.topic} ${m.fact}`.toLowerCase().includes(q)) {
+            results.push({ kind: 'memory', id: m.id, topic: m.topic, snippet: m.fact, pinned: Boolean(m.pinned) });
+          }
+        }
+        for (const e of c.lorebook || []) {
+          if (`${e.title} ${(e.keywords || []).join(' ')} ${e.content}`.toLowerCase().includes(q)) {
+            results.push({ kind: 'lore', id: e.id, title: e.title, snippet: e.content.slice(0, 140) });
+          }
+        }
+      }
+      if ((scope === 'all' || scope === 'world') && q) {
+        const world = getWorldStore(c);
+        for (const post of world.posts || []) {
+          if (`${post.author} ${post.handle} ${post.body}`.toLowerCase().includes(q)) {
+            results.push({ kind: 'world_post', id: post.id, author: post.author, snippet: post.body.slice(0, 140) });
+          }
+        }
+        for (const th of world.threads || []) {
+          const hit = (th.messages || []).find((m) => m.text.toLowerCase().includes(q));
+          if (hit || th.contact.toLowerCase().includes(q)) {
+            results.push({ kind: 'world_text', id: th.id, author: th.contact, snippet: (hit?.text || '').slice(0, 140) });
+          }
+        }
+      }
+      return sendJson(res, 200, { ok: true, q, scope, results: results.slice(0, 60) });
     }
 
     const forkMatch = p.match(/^\/api\/chats\/([^/]+)\/fork$/);
@@ -1361,6 +1637,9 @@ const server = http.createServer(async (req, res) => {
         } else if (typeof body.content === 'string') {
           thread.messages[idx].content = body.content;
           if (Array.isArray(thread.messages[idx].swipes)) thread.messages[idx].swipes[thread.messages[idx].swipeIndex || 0] = body.content;
+        }
+        if (typeof body.starred === 'boolean') {
+          thread.messages[idx].starred = body.starred;
         }
         thread.updatedAt = new Date().toISOString();
         saveChatDoc(doc);
@@ -1544,13 +1823,28 @@ const server = http.createServer(async (req, res) => {
         targetMsg = last;
       }
 
-      const promptData = await buildPromptPayload(c, thread, settings, false);
+      const directorNote = String(body.directorNote || '').trim().slice(0, 300);
+      const promptData = await buildPromptPayload(c, thread, settings, false, directorNote);
       if (mode === 'continue') {
         promptData.messages.push({ role: 'user', content: `[Continue ${c.name}'s last reply naturally with the next beat — do not repeat previous lines or speak for ${settings.userName}.]` });
       }
 
-      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-      const emit = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      const pqCtx = res.__pq;
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+        ...(pqCtx ? { 'X-Parlor-PQ-Encrypted': '1' } : {}),
+      });
+      const emit = (event, data) => {
+        if (pqCtx) {
+          const env = pqEncrypt(pqCtx.session.key, Buffer.from(JSON.stringify({ event, data }), 'utf8'), `sse|${pqCtx.path}`);
+          res.write(`event: pq\ndata: ${JSON.stringify(env)}\n\n`);
+        } else {
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        }
+      };
       emit('meta', { userMessage: userMsgSaved, layers: promptData.layers, recalled: promptData.recalled, activeLoreCount: promptData.activeLoreCount, estimatedTokens: promptData.estimatedTokens });
 
       const llmAbort = new AbortController();

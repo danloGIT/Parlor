@@ -10,7 +10,10 @@ It works with any OpenAI-compatible inference server (`llama.cpp`, Ollama, LM St
 
 ## Features
 
-- **Clean messaging-style RP UI:** Separate narration (subtle vertical rule) and dialogue bubbles, or switch to compact mixed bubbles. Includes ambient portrait backdrop, Introduction card, reply suggestions, swipes, inline editing, 1-tap continue, and chat branching/forking.
+- **Clean messaging-style RP UI:** Separate narration (subtle vertical rule) and dialogue bubbles, or switch to compact mixed bubbles. Includes bespoke geometric Parlor logo/icons, ambient portrait backdrop, Introduction card, reply suggestions, swipes, inline editing, message starring/bookmarking, 1-tap continue, and **Story Recap** ("Previously on…").
+- **Chats, Branches & Proper Search:** Create new chats, fork from any message, rename/delete branches, reset current chat, and export transcripts to Markdown (`.md`). Includes tag-filterable character search (`/`) and unified `Ctrl+K` search across chat branches, starred bookmarks, memories, lore, and world posts with instant jump-to-message.
+- **One-Turn Scene Director:** Toggleable `Direct` pill with quick beat presets (`Twist`, `Time skip`, `Tension`, `Quiet beat`) plus a custom 1-turn direction input that steers only the next reply and clears automatically.
+- **Post-Quantum Hybrid Encryption (`ML-KEM-768` + `X25519` + `AES-256-GCM`):** End-to-end application-layer encryption between server (native OpenSSL 3.5.7 ML-KEM-768 in Node 26), web PWA (zero-dep FIPS 203 `public/pq-crypto.js` with `SubtleCrypto` + pure-JS HTTP fallback), and Android client (BouncyCastle 1.80) — covering JSON requests, responses, and SSE streaming frames. *(Optional `PARLOR_REQUIRE_PQ=true` rejects unencrypted API traffic.)*
 - **Inner Thought:** Generates a fresh private thought reflecting the **current situation plus unspoken context** — off-screen worries, subtle observations, hidden motives, and details that weren't explicitly mentioned in the chat.
 - **World (Phone / Social / Lore):** Three-tab drawer for each character's world:
   - **Feed:** In-universe social media posts from the character and surrounding NPCs, with likes and interactive replies.
@@ -54,6 +57,7 @@ Open `http://127.0.0.1:7000`, add a character (or import [`examples/starter-lyra
 | `PARLOR_DATA_DIR` | `./data` | Where characters, chats, memories, world feeds, avatars, and settings live |
 | `PARLOR_PASSWORD` | *(empty)* | Optional password for cookie + `Bearer` API auth (leave empty to disable) |
 | `PARLOR_SESSION_SECRET` | *(auto)* | HMAC signing secret (auto-persisted in `data/.session_secret` if unset) |
+| `PARLOR_REQUIRE_PQ` | `false` | Set `true` to reject API requests without an active Post-Quantum ML-KEM-768 session |
 | `LLM_BASE_URL` | `http://127.0.0.1:9931` | Base URL of your OpenAI-compatible LLM server (with or without `/v1`) |
 | `LLM_API_KEY` | *(empty)* | Optional Bearer key for the LLM server |
 | `LLM_MODEL` | *(auto)* | Optional model ID override (otherwise uses the first model from `/v1/models`) |
@@ -63,9 +67,9 @@ Open `http://127.0.0.1:7000`, add a character (or import [`examples/starter-lyra
 
 ---
 
-## Android Client (Kotlin / Jetpack Compose)
+## Android Client (Kotlin / Jetpack Compose — `com.kardani.parlor`)
 
-The native Android client lives in [`android/`](android/) and connects to any running Parlor server (HTTP or HTTPS — e.g. via Tailscale on your phone).
+The native Android client lives in [`android/`](android/) under package **`com.kardani.parlor`** and connects to any running Parlor server (HTTP or HTTPS — e.g. via Tailscale on your phone) using **Hybrid `X25519 + ML-KEM-768` Post-Quantum encryption** (via BouncyCastle 1.80).
 
 ### Build Debug APK
 1. Install **Android Studio** (or JDK 17/21 + Android SDK Platform 36).

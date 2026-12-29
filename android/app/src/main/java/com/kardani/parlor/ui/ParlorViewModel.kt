@@ -1,10 +1,10 @@
-package com.danlogit.parlor.ui
+package com.kardani.parlor.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.ImageLoader
-import com.danlogit.parlor.data.*
+import com.kardani.parlor.data.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,11 +32,15 @@ data class ParlorUiState(
     val suggestions: List<ReplySuggestion> = emptyList(),
     val promptInspect: PromptInspectResponse? = null,
     val searchResults: MemorySearchResponse? = null,
+    val globalSearchHits: List<SearchHit> = emptyList(),
+    val pqActive: Boolean = false,
+    val pqLabel: String = "PQ",
     val streaming: Boolean = false,
     val busyThought: Boolean = false,
     val busyWorld: Boolean = false,
     val busyMemory: Boolean = false,
     val busySuggest: Boolean = false,
+    val busyRecap: Boolean = false,
     val lastSpeed: String = "",
     val contextLabel: String = "",
     val bannerMessage: String? = null,
@@ -98,6 +102,7 @@ class ParlorViewModel(app: Application) : AndroidViewModel(app) {
             }.onSuccess { (settings, chars, status) ->
                 prefs.serverUrl = cleanUrl
                 prefs.password = password.trim()
+                val pqSess = api.pqInfo()
                 _state.update {
                     it.copy(
                         connecting = false,
@@ -105,6 +110,8 @@ class ParlorViewModel(app: Application) : AndroidViewModel(app) {
                         settings = settings,
                         characters = chars,
                         status = status,
+                        pqActive = pqSess != null,
+                        pqLabel = if (pqSess != null) "PQ · Hybrid" else "PQ",
                         contextLabel = "${settings.contextLimit / 1024}k context",
                     )
                 }
@@ -178,11 +185,77 @@ class ParlorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun newThread() {
+    fun newThread(title: String? = null) {
         val cid = _state.value.activeChar?.id ?: return
         viewModelScope.launch {
-            runCatching { api.createThread(cid) }
+            runCatching { api.createThread(cid, title?.trim()?.ifBlank { null }) }
                 .onSuccess { view -> _state.update { it.copy(chat = view) } }
+                .onFailure { err -> _state.update { it.copy(bannerMessage = err.message) } }
+        }
+    }
+
+    fun renameThread(tid: String, title: String) {
+        val cid = _state.value.activeChar?.id ?: return
+        viewModelScope.launch {
+            runCatching { api.renameThread(cid, tid, title.trim()) }
+                .onSuccess { view -> _state.update { it.copy(chat = view) } }
+                .onFailure { err -> _state.update { it.copy(bannerMessage = err.message) } }
+        }
+    }
+
+    fun deleteThread(tid: String) {
+        val cid = _state.value.activeChar?.id ?: return
+        viewModelScope.launch {
+            runCatching { api.deleteThread(cid, tid) }
+                .onSuccess { view -> _state.update { it.copy(chat = view, bannerMessage = "Branch deleted") } }
+                .onFailure { err -> _state.update { it.copy(bannerMessage = err.message) } }
+        }
+    }
+
+    fun resetChat() {
+        val cid = _state.value.activeChar?.id ?: return
+        viewModelScope.launch {
+            runCatching { api.resetChat(cid) }
+                .onSuccess { view -> _state.update { it.copy(chat = view, bannerMessage = "Chat reset") } }
+                .onFailure { err -> _state.update { it.copy(bannerMessage = err.message) } }
+        }
+    }
+
+    fun toggleStar(mid: String, starred: Boolean) {
+        val cid = _state.value.activeChar?.id ?: return
+        viewModelScope.launch {
+            runCatching { api.toggleStar(cid, mid, starred) }.onSuccess { updated ->
+                _state.update { s ->
+                    val chat = s.chat ?: return@update s
+                    s.copy(chat = chat.copy(messages = chat.messages.map { if (it.id == mid) updated else it }))
+                }
+            }
+        }
+    }
+
+    fun generateRecap() {
+        val cid = _state.value.activeChar?.id ?: return
+        _state.update { it.copy(busyRecap = true) }
+        viewModelScope.launch {
+            runCatching { api.generateRecap(cid) }
+                .onSuccess { recap ->
+                    _state.update { s ->
+                        s.copy(chat = s.chat?.copy(recap = recap), busyRecap = false, bannerMessage = "Recap updated")
+                    }
+                }
+                .onFailure { err -> _state.update { it.copy(busyRecap = false, bannerMessage = err.message) } }
+        }
+    }
+
+    fun runGlobalSearch(query: String, scope: String) {
+        val cid = _state.value.activeChar?.id ?: return
+        if (query.isBlank() && scope != "starred") {
+            _state.update { it.copy(globalSearchHits = emptyList()) }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { api.searchAll(cid, query.trim(), scope) }
+                .onSuccess { hits -> _state.update { it.copy(globalSearchHits = hits) } }
                 .onFailure { err -> _state.update { it.copy(bannerMessage = err.message) } }
         }
     }
@@ -247,7 +320,7 @@ class ParlorViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(streaming = false) }
     }
 
-    fun sendTurn(mode: String = "send", content: String = "") {
+    fun sendTurn(mode: String = "send", content: String = "", directorNote: String = "") {
         val cid = _state.value.activeChar?.id ?: return
         if (_state.value.streaming) { stopStream(); return }
         if (mode == "send" && content.isBlank()) return
@@ -273,6 +346,7 @@ class ParlorViewModel(app: Application) : AndroidViewModel(app) {
                     charId = cid,
                     mode = mode,
                     content = content.trim(),
+                    directorNote = directorNote.trim(),
                     onCallCreated = { activeStreamCall = it },
                     onMeta = { meta ->
                         _state.update { s ->
